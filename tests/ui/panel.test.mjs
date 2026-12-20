@@ -1,0 +1,75 @@
+// The pane drawn in Node: our plugin.js with the real components of the installed Hermes Desktop, the fake backend of
+// sdk.js and jsdom. Run by check.sh, which builds the bundle. It checks what a person would click, not the looks.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { test } from 'node:test'
+
+const { JSDOM } = createRequire(`${process.env.DESKTOP}/package.json`)('jsdom')
+const bundle = readFileSync(process.env.BUNDLE, 'utf8')
+
+async function pane(query = '') {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { runScripts: 'outside-only', pretendToBeVisual: true, url: `http://localhost/${query}` })
+  const w = dom.window, errors = []
+  Object.assign(w, { structuredClone, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }) })
+  w.HTMLElement.prototype.scrollIntoView = () => {}
+  w.HTMLElement.prototype.hasPointerCapture = () => false
+  w.HTMLElement.prototype.releasePointerCapture = () => {}
+  w.addEventListener('error', e => errors.push(String(e.error?.stack ?? e.message)))
+  w.console.error = (...a) => errors.push(a.map(String).join(' '))
+  w.eval(bundle)
+  const page = {
+    w, errors, text: () => w.document.body.textContent,
+    until: async (what, ms = 6000) => {
+      for (const end = Date.now() + ms; Date.now() < end; await new Promise(r => setTimeout(r, 50))) if (page.text().includes(what)) return
+      assert.fail(`not shown: ${what}`)
+    },
+    button: label => [...w.document.querySelectorAll('button, [role=menuitem]')].find(b => b.textContent.trim() === label) ?? assert.fail(`no button ${label}`),
+    click: async label => { page.button(label).click(); await new Promise(r => setTimeout(r, 100)) },
+    calls: action => Array.from(w.calls).filter(c => c[1] && (action ? c[1].action === action || c[0].endsWith(action) : true))
+  }
+  await page.until(query.includes('lang=en') ? 'This chat' : 'Этот чат')
+  return page
+}
+
+test('the pane shows its sections, in Russian and English, without errors', async () => {
+  const ru = await pane()
+  for (const t of ['Этот чат', 'Инструкции чата ✓', 'Терминал', 'Вне песочницы', 'MCP-серверы', 'Сеть', 'Папки', 'Процессы чата']) assert.ok(ru.text().includes(t), t)
+  assert.deepEqual(ru.errors, [])
+  const en = await pane('?lang=en')
+  for (const t of ['This chat', 'Chat instructions ✓', 'Terminal', 'Folders']) assert.ok(en.text().includes(t), t)
+  assert.deepEqual(en.errors, [])
+})
+
+test('chat instructions: a window from This chat, saved as typed', async () => {
+  const p = await pane()
+  await p.click('Инструкции чата ✓')
+  const box = p.w.document.querySelector('textarea')
+  assert.equal(box.value, 'Отвечай кратко.')
+  Object.getOwnPropertyDescriptor(p.w.HTMLTextAreaElement.prototype, 'value').set.call(box, 'Пиши на TypeScript.')
+  box.dispatchEvent(new p.w.Event('input', { bubbles: true }))
+  await p.click('Сохранить')
+  assert.deepEqual(p.calls('instructions').map(c => c[1].value), ['Пиши на TypeScript.'])
+  assert.equal(p.w.document.querySelector('textarea'), null, 'the window closes')
+})
+
+test('opened files: only made and changed ones on request', async () => {
+  const p = await pane()
+  await p.click('Открытые файлы: 4')
+  const rows = () => p.w.document.querySelector('[role=dialog]').textContent
+  assert.ok(rows().includes('README.md'))
+  await p.click('Созданные и изменённые')
+  assert.ok(rows().includes('dist/index.html') && rows().includes('изменён командой'))
+  assert.ok(!rows().includes('README.md'), 'a file only read is hidden')
+})
+
+test('right click on a folder: Finder, copy, mode', async () => {
+  const p = await pane()
+  const folder = [...p.w.document.querySelectorAll('div')].find(d => d.textContent === '~/src/weather-app')
+  folder.dispatchEvent(new p.w.MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
+  await p.until('Показать в Finder')
+  for (const t of ['Скопировать путь', 'Только чтение', 'Чтение и запись']) assert.ok(p.text().includes(t), t)
+  await p.click('Показать в Finder')
+  assert.deepEqual(p.calls('reveal').map(c => c[1].path), ['/Users/me/src/weather-app'])
+})

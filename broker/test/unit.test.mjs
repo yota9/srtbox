@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict'
+import { homedir, networkInterfaces } from 'node:os'
+import { test } from 'node:test'
+import { Asks } from '../src/asks.mjs'
+import { buildFs } from '../src/fspolicy.mjs'
+import { buildNet, classifyHost, matchesPattern } from '../src/netpolicy.mjs'
+
+test('every spelling of this machine is local', () => {
+  for (const h of ['127.0.0.1', '127.1', '2130706433', '0x7f000001', '0177.0.0.1', '0.0.0.0', '0', 'localhost', 'LOCALHOST.', 'a.localhost',
+    '::1', '[::1]', '::', '::ffff:127.0.0.1', '::ffff:7f00:1', '64:ff9b::7f00:1', '169.254.169.254', '2852039166', 'fe80::1%en0']) assert.equal(classifyHost(h), 'local', h)
+  for (const i of Object.values(networkInterfaces()).flat()) assert.equal(classifyHost(i.address), 'local', i.address)
+})
+test('private, public and malformed hosts', () => {
+  for (const h of ['10.1.2.3', '172.16.9.9', '100.64.0.9', 'fd12::9', '::ffff:10.1.2.3']) assert.equal(classifyHost(h), 'private', h)
+  for (const h of ['github.com', '1.1.1.1', '2606:4700::1111', 'localhost.example.com']) assert.equal(classifyHost(h), 'public', h)
+  for (const h of ['', null, 'a b', 'a/b@']) assert.notEqual(classifyHost(h), 'public', String(h))
+})
+test('patterns', () => {
+  assert.ok(matchesPattern('API.github.com', 443, '*.github.com')); assert.ok(!matchesPattern('github.com', 443, '*.github.com'))
+  assert.ok(!matchesPattern('evilgithub.com', 443, '*.github.com')); assert.ok(matchesPattern('x.com', 22, '*:22')); assert.ok(!matchesPattern('x.com', 443, 'x.com:22'))
+})
+test('bad network requests are refused', () => {
+  for (const bad of [{}, { mode: 'open' }, { mode: 'whitelist', allow: ['*'] }, { mode: 'whitelist', allow: 'github.com' }, { mode: 'whitelist', allow: ['https://x.com'] },
+    { mode: 'whitelist', allow: ['127.0.0.1:9119'] }, { mode: 'manual', allow: ['localhost'] }, { mode: 'manual', allow: ['*.localhost'] }, { mode: 'manual', allow: ['[::1]:80'] }]) assert.throws(() => buildNet(bad), JSON.stringify(bad))
+})
+
+const mk = (o = {}) => { const sent = []; let t = 0; const a = new Asks({ emit: m => (sent.push(m), true), timeoutMs: 50, denyTtlMs: 1000, now: () => t, ...o }); return { a, sent, tick: ms => { t += ms } } }
+test('retries share one question; ttl remembers the answer', async () => {
+  const { a, sent, tick } = mk()
+  const ps = [a.ask('pypi.org', 443), a.ask('PyPI.org', 443), a.ask('pypi.org', 443)]
+  assert.equal(sent.length, 1)
+  a.reply({ ask_id: sent[0].ask_id, allow: true, ttl: 60 })
+  assert.deepEqual(await Promise.all(ps), [true, true, true])
+  assert.equal(await a.ask('pypi.org', 443), true); assert.equal(sent.length, 1)
+  tick(61_000); const p = a.ask('pypi.org', 443); assert.equal(sent.length, 2); a.denyAll('x'); await p
+})
+test('silence, truthy junk and a missing client all deny', async () => {
+  const { a, sent } = mk()
+  assert.equal((await a.ask('a.com', 443)).allow, false); assert.equal(sent.at(-1).event, 'ask_closed')
+  for (const [i, junk] of ['true', 1, {}, undefined].entries()) { const p = a.ask(`j${i}.com`, 1); a.reply({ ask_id: sent.at(-1).ask_id, allow: junk }); assert.equal((await p).allow, false) }
+  assert.equal((await mk({ emit: () => false }).a.ask('a.com', 443)).allow, false)
+  assert.equal(a.reply({ ask_id: 'ask-999', allow: true }), false)
+})
+test('a policy change closes only the questions it decides', async () => {
+  const { a, sent } = mk({ timeoutMs: 5000 }); const x = a.ask('x.com', 1), y = a.ask('y.com', 1)
+  a.policyChanged(q => q.host === 'x.com' ? { allow: false, reason: 'denied now' } : 'ask')
+  assert.equal((await x).reason, 'denied now'); assert.equal(a.size, 1)
+  a.reply({ ask_id: sent[1].ask_id, allow: true }); assert.equal(await y, true)
+})
+
+test('file policy', () => {
+  const p = buildFs({ allowWrite: ['/private/tmp/ws'], scratch: ['/private/tmp/scr'] })
+  assert.equal(p.denyRead[0].path, homedir())
+  assert.ok(p.denyWrite.includes('/private/tmp/ws/**/.git/hooks/**')); assert.ok(!JSON.stringify(p.denyWrite).includes('/scr'))
+  for (const bad of [{ allowWrite: ['/'] }, { allowRead: ['~'] }, { allowRead: ['/Users'] }, { scratch: ['~/'] }, { allowWrite: ['~/x/../'] }, { allowWrite: ['rel'] }, { allowWrite: '/tmp/x' },
+    { allowWrite: ['/tmp/a*'] }, { allowWrite: ['/tmp/r/.git/hooks'] }, { allowWrite: ['/tmp/r/.GIT/hooks'] }, { allowwrite: [] }, [] ]) assert.throws(() => buildFs(bad), JSON.stringify(bad))
+})
+
+test('guarded names: closed under every writable folder, nothing that leads out', () => {
+  const fs = buildFs({ allowWrite: ['/opt/homebrew'], guard: ['AGENTS.md', '.github/workflows'] })
+  for (const p of ['/opt/homebrew/**/AGENTS.md', '/opt/homebrew/**/.github/workflows/**']) assert.ok(fs.denyWrite.includes(p), p)
+  assert.ok(fs.denyWrite.some(d => d.path === '/opt/homebrew/AGENTS.md' && d.literal))
+  for (const bad of [['../x'], ['/abs'], ['a/../b'], ['.'], ['..'], [1], 'AGENTS.md', ['a b']]) assert.throws(() => buildFs({ guard: bad }), JSON.stringify(bad))
+})
+
+test('home network: only the modes where the agent picks the name close it for names', () => {
+  const closed = mode => (buildNet({ mode }).network.deniedResolvedAddresses ?? []).includes('192.168.0.0/16')
+  assert.deepEqual(['all', 'blacklist', 'manual', 'whitelist'].map(closed), [true, true, true, false])
+})

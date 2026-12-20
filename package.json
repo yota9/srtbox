@@ -1,0 +1,22 @@
+{
+  "name": "hermes-srtbox-broker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "One srt SandboxManager per Hermes chat: wraps commands and filters their network",
+  "license": "MIT",
+  "bin": {
+    "srt-broker": "broker/src/main.mjs",
+    "srt-mcp": "broker/bin/srt-mcp"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "test": "node --test broker/test/unit.test.mjs broker/test/broker.test.mjs broker/test/mcp.test.mjs",
+    "test:unit": "node --test broker/test/unit.test.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.83"
+  }
+}

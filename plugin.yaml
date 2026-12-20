@@ -1,0 +1,143 @@
+name: srtbox
+version: 0.38.4
+manifest_version: 2
+api_version: 1
+kind: backend
+description: >-
+  Version 0.38.4. Runs every terminal, execute_code and file-tool command of a Hermes chat inside Anthropic's sandbox-runtime
+  on macOS. The home directory is hidden, only granted folders are visible, and a new site stays closed until you allow it.
+author: yota9
+license: MIT
+tags: [security, sandbox, macos, terminal]
+requires_hermes: ">=1.0.3"
+provides_hooks:
+  - pre_tool_call
+  - pre_llm_call
+  - on_session_open
+  - on_session_delete
+provides_middleware:
+  - tool_execution
+config_schema:
+  language:
+    type: str
+    choices: [auto, en, ru]
+    default: "auto"
+    label: "Language"
+  read_paths:
+    type: list
+    default: []
+    label: "Folders of all chats: read"
+    description: "Same as “Folders of all chats” in the pane. Full paths or ~/..., e.g. ~/.nvm."
+  write_paths:
+    type: list
+    default: []
+    label: "Folders of all chats: write"
+    description: "Same as “Folders of all chats” in the pane, with the Write right."
+  network_mode:
+    type: str
+    default: "manual"
+    label: "Network in new chats"
+    description: "manual — ask about every new site, off — closed, whitelist — allowed sites only, blacklist — all but blocked, all — every site."
+  allow_domains:
+    type: list
+    default: []
+    label: "Allowed sites of all chats"
+    description: "The allow list, e.g. github.com, *.python.org."
+  trusted_sites:
+    type: list
+    default: []
+    label: "Sites you trust"
+    description: "A download by a command from such a site does not mark the chat as having read the web. E.g. pypi.org, files.pythonhosted.org, registry.npmjs.org. This does not open the site: the allow list does."
+  deny_domains:
+    type: list
+    default: []
+    label: "Blocked sites of all chats"
+    description: "The block list. Blocking wins over allowing."
+  terminal_mode:
+    type: str
+    default: "on"
+    label: "Terminal in new chats"
+    description: "on — on, approve — ask about every command, off — off."
+  host_mode:
+    type: str
+    default: "approve"
+    label: "Browser and computer control in new chats"
+    description: "They run outside the sandbox. on — without asking, approve — ask, off — off."
+  search_mode:
+    type: str
+    default: "on"
+    label: "Web search in new chats"
+    description: "on or off. With the network off search is always closed; in whitelist mode it is off until you turn it on in the chat."
+  ask_seconds:
+    type: int
+    default: 60
+    label: "Seconds to answer a sandbox question"
+    description: "A question about a site, port, folder or file closes as a refusal when nobody answers in this time: 10 to 590 seconds. A chat can wait as long as it takes instead: the Wait for my answer box in the pane, or /sandbox wait on."
+  web_tools:
+    type: list
+    default: []
+    label: "More tools that bring in text of others"
+    description: "Added to the built-in list at the end of this page. For example an MCP server whose answers come from strangers: mcp__name__*, or another plugin's tool. After such a tool the chat is marked as having read web content."
+  known_tools:
+    type: list
+    default: []
+    label: "More harmless tools"
+    description: "Added to the built-in list at the end of this page. The plugin asks about any Hermes tool in no list and marks the chat: that is how it meets new ones after an update. Add one here if it is harmless."
+  guarded_names:
+    type: list
+    default: []
+    label: "More files closed after web content"
+    description: "Added to the built-in list at the end of this page: names inside writable folders that a chat marked as having read web content may not change, e.g. .continuerules."
+  node_path:
+    type: str
+    default: ""
+    label: "Path to Node 22.12 or newer"
+    description: "Empty — find it automatically."
+  built_in_sandbox:
+    type: str
+    choices: ["built in"]
+    default: "built in"
+    label: "Built in: run in the sandbox"
+    description: "terminal, execute_code, patch, read_file, search_files, write_file. The plugin runs these itself, with the chat's folders and network."
+  built_in_outside:
+    type: str
+    choices: ["built in"]
+    default: "built in"
+    label: "Built in: outside the sandbox"
+    description: "browser_cdp, browser_exec, computer_use, desktop_preview, drive_preview. They act with your rights. The Outside the sandbox switch in the pane decides."
+  built_in_lasting:
+    type: str
+    choices: ["built in"]
+    default: "built in"
+    label: "Built in: ask after web content"
+    description: "cronjob_manage, manage_catalog, manage_connections, memory, skill_manage. They leave something later chats or jobs use. Once the chat has read web content, they need confirmation."
+  built_in_beyond:
+    type: str
+    choices: ["built in"]
+    default: "built in"
+    label: "Built in: always ask"
+    description: "read_terminal, session_search, desktop_project. They reach beyond the chat's rights; closed in background tasks. Also asked: cronjob_manage and kanban_create for a folder the chat may not write."
+  built_in_search:
+    type: str
+    choices: ["built in"]
+    default: "built in"
+    label: "Built in: web search"
+    description: "web_search, x_search. The Web search switch in the pane decides."
+  built_in_web:
+    type: str
+    choices: ["built in"]
+    default: "built in"
+    label: "Built in: bring in text of others"
+    description: "web_extract, browser_*, desktop_preview, drive_preview, vision_analyze, video_analyze, x_search, discord, a2a_call, a2a_orchestrate, a2a_history. They mark the chat as having read web content. Those that fetch an address are checked against the chat's network mode first. Add more above."
+  built_in_known:
+    type: str
+    choices: ["built in"]
+    default: "built in"
+    label: "Built in: harmless"
+    description: "a2a_discover, a2a_list, annotate_preview, clarify, close_terminal, delegate_task, desktop_project, discord_admin, focus_pane, gui_tour, image_generate, kanban_*, process_manage, react_to_message, read_window_below, set_theme, setup_beat, show_tip, skill_view, skills_list, text_to_speech, todo_list, tool_call, tool_describe, tool_search, video_generate, web_search, xai_video_edit, xai_video_extend. They neither mark the chat nor ask. Add more above."
+  built_in_guarded:
+    type: str
+    choices: ["built in"]
+    default: "built in"
+    label: "Built in: closed after web content"
+    description: "AGENTS.md, CLAUDE.md, HERMES.md, .hermes.md, .cursorrules, .hermes, .agents, .cursor, .husky, .pre-commit-config.yaml, .github/workflows, .envrc. Names closed for writing in every writable folder while the chat is marked. Add more above."

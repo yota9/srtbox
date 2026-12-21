@@ -1,10 +1,10 @@
 name: srtbox
-version: 0.38.4
+version: 0.38.5
 manifest_version: 2
 api_version: 1
 kind: backend
 description: >-
-  Version 0.38.4. Runs every terminal, execute_code and file-tool command of a Hermes chat inside Anthropic's sandbox-runtime
+  Version 0.38.5. Runs every terminal, execute_code and file-tool command of a Hermes chat inside Anthropic's sandbox-runtime
   on macOS. The home directory is hidden, only granted folders are visible, and a new site stays closed until you allow it.
 author: yota9
 license: MIT

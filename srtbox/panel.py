@@ -14,7 +14,7 @@ from typing import Any, Callable
 from . import audit, lang
 from .asking import TEMPORARY, looks_secret
 from .chats import DRAFT, Chats, usable
-from .policy import MACOS, SYSTEM, PolicyError, check_host, clean_host
+from .policy import MACOS, SYSTEM, PolicyError, check_host, clean_host, real
 
 logger = logging.getLogger(__name__)
 _KEEP = 30
@@ -183,7 +183,7 @@ class Panel:
         places = self._p.places(chat) or (self._project(chat, params), None)
         out = []
         for raw in [p for p in paths if isinstance(p, str) and p.startswith("/")][:20]:
-            path = Path(raw).resolve()
+            path = real(raw)
             if path.is_dir() and not policy.visible(path, *places) and self._p.asker._candidates(path, "ro"):
                 out.append({"path": str(path), "raw": raw, "secret": looks_secret(path)})
         return {"closed": out, "home": str(Path.home()), "project": str(places[0]) if places[0] else None, "taint": bool(self._chats.get(chat)["taint"])}

@@ -13,10 +13,10 @@ from typing import Any, Callable
 
 from . import audit
 from .catalog import listed, tool_lists, unknown
-from .policy import NET_MODES, SYSTEM, Policy, PolicyError, check_host, check_path, check_writable, clean_host, check_trusted, site_matches
+from .policy import NET_MODES, SYSTEM, Policy, PolicyError, check_host, check_path, check_writable, clean_host, check_trusted, real, site_matches
 
 logger = logging.getLogger(__name__)
-_GUARD_NAME = re.compile(r"(?!.*(?:^|/)\.\.?(?:/|$))[\w.-]+(?:/[\w.-]+)*")  # as broker/src/fspolicy.mjs
+_GUARD_NAME = re.compile(r"(?!.*(?:^|/)\.\.?(?:/|$))[\w.-]+(?:/[\w.-]+)*", re.ASCII)  # as broker/src/fspolicy.mjs
 SWITCH = ("on", "approve", "off")
 EMPTY = {"terminal": None, "host": None, "search": None, "net_mode": None, "allow": [], "deny": [], "files": [], "off": [], "project": None, "until": {}, "taint": None, "taint_seq": 0, "host_seq": 0, "next_id": 1,
          "mcp": {}, "mcp_seq": 0, "mcp_base": 0, "trusted_sites": [],
@@ -364,7 +364,7 @@ class Chats:
         names = tuple(self._tools("guarded_names"))
         for name in names:
             if not _GUARD_NAME.fullmatch(name):
-                raise PolicyError(f"guarded_names: {name!r} is not a name inside a folder, such as .envrc or .github/workflows")
+                raise PolicyError(f"guarded_names: {name!r} is not a name inside a folder (Latin letters, digits and . _ -), such as .envrc or .github/workflows")
         return names
 
     def is_new_tool(self, tool: str) -> bool:
@@ -465,6 +465,6 @@ class Chats:
 def usable(path: Path) -> bool:
     """A granted path that is gone, or leads elsewhere now, is left out instead of following it."""
     try:
-        return path.exists() and path.resolve() == path
+        return path.exists() and real(path) == path
     except OSError:
         return False

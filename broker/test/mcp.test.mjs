@@ -39,6 +39,9 @@ test('only the named folders are open, also through a link', async () => {
   }
   assert.ok(!existsSync(join(lib, 'no')) && !existsSync(join(root, 'no')))
 })
+test('letter case does not open the home folder', async () => {
+  for (const p of ['/users', homedir().replace('/Users/', '/users/')]) { const r = await sh('echo RAN', '--read', p); assert.notEqual(r.code, 0); assert.match(r.err, /home directory/) }
+})
 test('a program behind a link starts, and the link opens nothing else', async () => {
   const tool = join(root, 'tool'); writeFileSync(join(lib, 'run.sh'), `#!/bin/sh\ncat '${root}/secret' || echo STARTED`, { mode: 0o755 }); symlinkSync(join(lib, 'run.sh'), tool)
   const p = start(['--', tool]); p.stdin.end(); assert.equal((await p.done).out, 'STARTED\n')

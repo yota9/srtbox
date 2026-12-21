@@ -23,7 +23,7 @@ export function parse(argv) {
 
 // The user wrote these paths, so a link means the folder it leads to.
 const expand = p => resolve(p.replace(/^~(?=\/|$)/, homedir()))
-const real = p => { try { return realpathSync(expand(p)) } catch { throw new Error(`${p} does not exist`) } }
+const real = p => { try { return realpathSync.native(expand(p)) } catch { throw new Error(`${p} does not exist`) } }
 
 function locate(name, path = '') {
   if (name.includes('/')) return expand(name)

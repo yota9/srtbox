@@ -288,7 +288,7 @@ next command.
 | `search_mode` | `on` | Web search: `on`, `off` |
 | `web_tools` | empty | More tools that bring in text from others and mark the chat, added to the built-in list: `web_search`, an MCP server (`mcp__name__*`), another plugin's tool |
 | `known_tools` | empty | More harmless tools: they neither mark the chat nor ask. Added to the built-in list |
-| `guarded_names` | empty | More files closed for writing while the chat is marked, e.g. `.continuerules`. Added to the built-in list |
+| `guarded_names` | empty | More files closed for writing while the chat is marked, e.g. `.continuerules`. Latin letters, digits and `. _ -`. Added to the built-in list |
 | `built_in_*` | — | Read-only: what the plugin does with each of Hermes' tools, listed under the field. One place in the code, [srtbox/catalog.py](srtbox/catalog.py) |
 | `mcp_modes` | empty | MCP server modes for all chats. Written by the pane; do not edit by hand, it stores a fingerprint of each server's settings |
 | `language` | `auto` | Language of the pane, dialogs and `/sandbox`: `auto` (follows Hermes), `en`, `ru` |

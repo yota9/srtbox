@@ -18,7 +18,8 @@ function resolvePath(p, field) {
   const full = p === '~' ? homedir() : p.startsWith('~/') ? join(homedir(), p.slice(2)) : p
   if (!isAbsolute(full) || full.includes('\0')) throw new Error(`${field}: ${JSON.stringify(p)} is not an absolute path`)
   const norm = normalize(full).replace(/(.)\/+$/, '$1')
-  try { return realpathSync(norm) } catch { return norm }
+  // native: letters as on the disk. macOS does not tell /users from /Users, and the plain one returns the path as written.
+  try { return realpathSync.native(norm) } catch { return norm }
 }
 
 const GRANTS = ['allowRead', 'allowWrite', 'scratch']

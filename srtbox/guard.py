@@ -17,7 +17,7 @@ from .catalog import BEYOND_TOOLS, FILE_TOOLS, HOST_TOOLS, LASTING_TOOLS, SHELL_
 from .chats import Chats, strict_chat
 from .mcp import PROJECT_TOOL, Servers
 from .staged import copy_of, hermes_note
-from .policy import PolicyError
+from .policy import PolicyError, real
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +135,7 @@ def make_hook(chats: Chats, active: Callable[[], bool], writable: Callable[[str,
 def _job_folder(args: dict, chat: str, writable: Callable[[str, Path], bool]) -> str | None:
     for key in ("workdir", "workspace_path"):
         raw = args.get(key)
-        if isinstance(raw, str) and raw.strip() and not writable(chat, Path(os.path.expanduser(raw.strip())).resolve()):
+        if isinstance(raw, str) and raw.strip() and not writable(chat, real(os.path.expanduser(raw.strip()))):
             return raw
     return None
 

@@ -52,7 +52,7 @@ test('file policy', () => {
   const p = buildFs({ allowWrite: ['/private/tmp/ws'], scratch: ['/private/tmp/scr'] })
   assert.equal(p.denyRead[0].path, homedir())
   assert.ok(p.denyWrite.includes('/private/tmp/ws/**/.git/hooks/**')); assert.ok(!JSON.stringify(p.denyWrite).includes('/scr'))
-  for (const bad of [{ allowWrite: ['/'] }, { allowRead: ['~'] }, { allowRead: ['/Users'] }, { scratch: ['~/'] }, { allowWrite: ['~/x/../'] }, { allowWrite: ['rel'] }, { allowWrite: '/tmp/x' },
+  for (const bad of [{ allowWrite: ['/'] }, { allowRead: ['~'] }, { allowRead: ['/Users'] }, { allowRead: ['/users'] }, { allowRead: [homedir().replace('/Users/', '/users/')] }, { allowWrite: [homedir().toUpperCase()] }, { scratch: ['~/'] }, { allowWrite: ['~/x/../'] }, { allowWrite: ['rel'] }, { allowWrite: '/tmp/x' },
     { allowWrite: ['/tmp/a*'] }, { allowWrite: ['/tmp/r/.git/hooks'] }, { allowWrite: ['/tmp/r/.GIT/hooks'] }, { allowwrite: [] }, [] ]) assert.throws(() => buildFs(bad), JSON.stringify(bad))
 })
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Starts an MCP server under srt. Finds Node the way the plugin does: Hermes' own copy changes its folder with each update.
 here=$(cd "$(dirname "$0")" && pwd -P) || exit 1
-for node in $(ls -d "$HOME"/.hermes/tools/node-*/bin/node 2>/dev/null | sort -r) "$(command -v node)" /opt/homebrew/bin/node /usr/local/bin/node; do
+for node in $(ls -d "${HERMES_HOME:-$HOME/.hermes}"/tools/node-*/bin/node 2>/dev/null | sort -r) $(ls -d "$HOME"/.hermes/tools/node-*/bin/node 2>/dev/null | sort -r) "$(command -v node)" /opt/homebrew/bin/node /usr/local/bin/node; do
   [ -x "$node" ] && "$node" -e '[a,b]=process.versions.node.split(".");process.exit(a>22||a==22&&b>=12?0:1)' 2>/dev/null && exec "$node" "$here/../src/mcp.mjs" "$@"
 done
 echo "srt-mcp: Node 22.12 or newer was not found; the server was not started" >&2

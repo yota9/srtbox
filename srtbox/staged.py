@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .chats import Chats
-from .policy import _inside
+from .policy import _inside, real
 
 logger = logging.getLogger(__name__)
 _FILE_REF = re.compile(r'@file:(?:"([^"]+)"|`([^`]+)`|(\S+))')
@@ -25,13 +25,13 @@ _REPORT = re.compile(r"/[^\s\"'`]*/subagent-summary-[\w.-]+\.txt")
 
 def _hermes_dir(new: str, old: str) -> Path:
     from hermes_constants import get_hermes_dir
-    return Path(get_hermes_dir(new, old)).resolve()
+    return real(get_hermes_dir(new, old))
 
 
 def attachment_dirs() -> tuple[Path, ...]:
     """Where Desktop stages what the user attaches: dropped files and long pastes."""
     from hermes_constants import get_hermes_home
-    home = Path(get_hermes_home()).resolve()
+    home = real(get_hermes_home())
     return home / "attachments", home / "composer-pastes"
 
 
@@ -41,7 +41,7 @@ def staged_dirs() -> tuple[Path, ...]:
 
 def cache_dirs() -> tuple[Path, ...]:
     """The folders Hermes publishes to sandboxed backends: tool output, downloads, desktop uploads."""
-    return tuple(dict.fromkeys(real for _, real in _cache_spellings()))
+    return tuple(dict.fromkeys(place for _, place in _cache_spellings()))
 
 
 def _cache_spellings() -> list[tuple[str, Path]]:
@@ -50,19 +50,19 @@ def _cache_spellings() -> list[tuple[str, Path]]:
     found = []
     for entry in get_cache_directory_mounts():
         written = Path(entry["host_path"]).expanduser()
-        real = written.resolve()
-        found += [(str(written), real), (str(real), real)]
+        leads = real(written)
+        found += [(str(written), leads), (str(leads), leads)]
     return list(dict.fromkeys(found))
 
 
 def skill_roots() -> tuple[Path, ...]:
     from agent.skill_utils import get_all_skills_dirs
-    return tuple(dict.fromkeys(d.expanduser().resolve() for d in get_all_skills_dirs()))
+    return tuple(dict.fromkeys(real(d.expanduser()) for d in get_all_skills_dirs()))
 
 
 def is_skill_folder(folder: Path, roots: tuple[Path, ...]) -> bool:
     """A skill's own folder under one of Hermes' skill folders, as written or as it really is (a linked skill)."""
-    return any(p != r and _inside(p, r) for p in (folder.absolute(), folder.resolve()) for r in roots)
+    return any(p != r and _inside(p, r) for p in (folder.absolute(), real(folder)) for r in roots)
 
 
 def hermes_note(path: Path) -> str | None:
@@ -71,7 +71,7 @@ def hermes_note(path: Path) -> str | None:
     try:
         if any(_inside(path, r) and path != r for r in skill_roots()):
             return "a skill's folder opens for reading once this chat loads the skill with skill_view"
-        if _inside(path, Path(get_hermes_home()).resolve()):
+        if _inside(path, real(get_hermes_home())):
             return ("Hermes' own files (keys, settings, data) stay closed to commands and file tools. A skill that needs them "
                     "cannot run in the sandbox: tell the user instead of looking for another way")
     except Exception:
@@ -100,7 +100,7 @@ def _attached(message: str) -> list[tuple[str, Path]]:
         written = Path(raw).expanduser()
         for candidate in ([written] if written.is_absolute() else [home / written]):
             try:
-                path = candidate.resolve()
+                path = real(candidate)
             except OSError:
                 continue
             if any(_inside(path, d) and path != d for d in dirs) and path.is_file():
@@ -148,7 +148,7 @@ def make_refs_hook(chats: Chats, active: Callable[[], bool], provider: Any):
                 path_text = _LINES.sub("", raw) if m[1] == "file" else raw
                 if not path_text or Path(path_text).expanduser().is_absolute() or path_text.startswith("~"):
                     continue
-                path = (base / path_text).resolve()
+                path = real(base / path_text)
                 if path.exists() and not any(_inside(path, d) for d in uploads):  # attachments: make_attach_hook
                     lines.append(f"{raw} → {path}")
         except Exception:
@@ -175,7 +175,7 @@ def make_report_gate(chats: Chats, active: Callable[[], bool], provider: Any):
             chat, folder = chats.note(session_id or "", conversation_id or ""), _hermes_dir("cache/delegation", "delegation_cache")
             for written in dict.fromkeys(_REPORT.findall(result)):
                 path = Path(written)
-                if path.parent.resolve() != folder or path.is_symlink() or not path.is_file() or path.stat().st_mtime < started:
+                if real(path.parent) != folder or path.is_symlink() or not path.is_file() or path.stat().st_mtime < started:
                     continue
                 if (copy := provider.keep(chat, path)) is not None:
                     result = result.replace(written, str(copy))
@@ -211,7 +211,7 @@ def make_made_gate(chats: Chats, active: Callable[[], bool], provider: Any):
             for spelled, folder in (c for c in _cache_spellings() if c[0] in result and not any(_inside(c[1], d) for d in uploads)):
                 for written in dict.fromkeys(re.findall(re.escape(spelled) + r"/[^\s\"'`<>|\\]+", result)):
                     path = Path(written.rstrip(".,;:)]}"))
-                    if (str(path) in copies or path.is_symlink() or not path.is_file() or not _inside(path.resolve(), folder)
+                    if (str(path) in copies or path.is_symlink() or not path.is_file() or not _inside(real(path), folder)
                             or path.stat().st_mtime < started):
                         continue
                     chat = chat or chats.note(session_id or "", conversation_id or "")

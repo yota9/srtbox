@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import audit
-from .policy import HIDDEN, PolicyError, _inside, check_path, check_writable
+from .policy import HIDDEN, PolicyError, _inside, check_path, check_writable, real
 from .ports import listeners, local_port
 
 logger = logging.getLogger(__name__)
@@ -171,14 +171,14 @@ class Asker:
             path = path.parent
         for p in ([path] if path.is_dir() else [path, path.parent]):
             try:
-                real = check_path("folder", str(p), hidden)
+                found = check_path("folder", str(p), hidden)
                 if mode == "rw":
-                    check_writable(real)
+                    check_writable(found)
             except PolicyError:
                 continue
             # System files are readable anyway, and not ours to make writable.
-            if any(_inside(real, h) and real != h for h in (*HIDDEN, Path.home().resolve())):
-                out.append({"path": str(real), "folder": real.is_dir()})
+            if any(_inside(found, h) and found != h for h in (*HIDDEN, real(Path.home()))):
+                out.append({"path": str(found), "folder": found.is_dir()})
         return out
 
     def files(self, chat: str, sessions: list[str], path: Path, mode: str) -> dict | None:

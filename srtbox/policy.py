@@ -1,6 +1,7 @@
 """Plugin settings → what a chat may touch. Phase 2: one policy for all chats, from config.yaml."""
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import os
@@ -15,6 +16,36 @@ from typing import Any, Callable
 from .ports import listeners, local_port, this_machine
 
 NET_MODES = ("off", "all", "blacklist", "whitelist", "manual")
+
+
+_libc = ctypes.CDLL(None)
+_libc.realpath.restype, _libc.realpath.argtypes = ctypes.c_void_p, [ctypes.c_char_p, ctypes.c_char_p]
+_DATA = "/System/Volumes/Data"  # the disk's own name for what is seen at /
+
+
+def _spelled(path: str) -> str | None:
+    """An existing path as the disk spells it, or None."""
+    found = ctypes.create_string_buffer(4096)
+    return os.fsdecode(found.value) if _libc.realpath(os.fsencode(path), found) else None
+
+
+def real(path: Path | str) -> Path:
+    """The one spelling of a path: links followed, and letters as on the disk. macOS does not tell /users from /Users, and
+    Path.resolve() leaves such a path as written, so comparing it would not notice the home folder. What does not exist yet
+    keeps its own name under the folder that does. The broker does the same with realpathSync.native."""
+    path = Path(path).resolve()
+    at, rest = path, []
+    while (found := _spelled(str(at))) is None and at != at.parent:
+        rest.append(at.name)
+        at = at.parent
+    found = found or str(at)
+    if found.startswith(_DATA + "/"):
+        try:
+            if os.path.samefile(found, found[len(_DATA):]):
+                found = _spelled(found[len(_DATA):]) or found
+        except OSError:
+            pass
+    return Path(found, *reversed(rest))
 
 
 def _temp_folder() -> Path | None:
@@ -56,7 +87,7 @@ def check_path(field: str, raw: str, hidden: tuple[Path, ...]) -> Path:
     path = Path(os.path.expanduser(raw.strip()))
     if not path.is_absolute():
         raise PolicyError(f"{field}: {raw} is not an absolute path")
-    path, home = path.resolve(), Path.home().resolve()
+    path, home = real(path), real(Path.home())
     if _inside(home, path):
         raise PolicyError(f"{field}: {raw} contains your home folder")
     if any(_inside(path, h) or _inside(h, path) for h in hidden if h not in (*HIDDEN, home)):
@@ -189,22 +220,22 @@ class Policy:
 def _plugin_code(hermes: tuple[Path, ...]) -> tuple[Path, ...]:
     """Folders whose code Hermes itself runs, outside any sandbox: this plugin with its broker, and every plugin linked
     in from a checkout. With ~/src as a project folder a chat could otherwise rewrite its own sandbox."""
-    own = Path(__file__).resolve().parent.parent
+    own = real(__file__).parent.parent
     # Its own repository, and the one around it: the user's other plugins, skills and the script that installs them.
     found = [own, *([own.parent] if (own.parent / ".git").exists() else [])]
     for home in hermes:
         for sub in ("plugins", "desktop-plugins", "hooks", "skills"):
             try:
-                found += [p.resolve() for p in (home / sub).iterdir() if p.is_symlink()]
+                found += [real(p) for p in (home / sub).iterdir() if p.is_symlink()]
             except OSError:
                 continue
     return tuple(p for p in dict.fromkeys(found) if p.exists())
 
 
 def load_policy(get_config: Callable[..., Any], hermes_home: Path) -> Policy:
-    home = Path.home().resolve()
+    home = real(Path.home())
     # A profile's home may lie inside ~/.hermes or outside the home folder altogether: hide both.
-    hermes = tuple(dict.fromkeys((hermes_home.resolve(), (home / ".hermes").resolve())))
+    hermes = tuple(dict.fromkeys((real(hermes_home), real(home / ".hermes"))))
 
     hidden = (*HIDDEN, home, *hermes)
 
@@ -245,7 +276,7 @@ class ChatStore:
         self.chats, self.records, self.pages, self.skills = data_dir / "chats", data_dir / "records", data_dir / "pages", data_dir / "skills"
         for d in (data_dir, self.chats, self.records, self.pages, self.skills):
             d.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.pages = self.pages.resolve()  # compared with resolved paths
+        self.pages = real(self.pages)  # compared with resolved paths
         self._process_pins: dict[str, str | None] = {}
 
     def pages_of(self, chat: str) -> Path:
@@ -255,7 +286,7 @@ class ChatStore:
 
     def copy_place(self, chat: str, source: Path) -> Path:
         """Where the chat's copy of *source* goes: a folder per source folder, so that two files of one name do not meet."""
-        return self.pages_of(chat) / hashlib.sha256(str(source.parent.resolve()).encode()).hexdigest()[:8] / source.name
+        return self.pages_of(chat) / hashlib.sha256(str(real(source.parent)).encode()).hexdigest()[:8] / source.name
 
     def skills_list(self, chat: str) -> Path:
         """The skills this chat loaded. Not among its copies, which the chat reads and whose names come from elsewhere."""
@@ -273,16 +304,16 @@ class ChatStore:
         scratch = self.scratch_of(task_id)
         key = scratch.name
         scratch.mkdir(mode=0o700, exist_ok=True)
-        scratch = scratch.resolve()
+        scratch = real(scratch)
         pinned = self._pin(task_id, key, cwd, policy, opened)
         # The pin remembers the choice; the settings still decide whether it is allowed today.
-        if pinned is not None and (not pinned.is_dir() or pinned.resolve() != pinned or not self._eligible(pinned, policy)):
+        if pinned is not None and (not pinned.is_dir() or real(pinned) != pinned or not self._eligible(pinned, policy)):
             pinned = None
         return pinned, scratch
 
     @staticmethod
     def _eligible(path: Path, policy: Policy) -> bool:
-        home = Path.home().resolve()
+        home = real(Path.home())
         try:
             check_path("project", str(path), policy.hidden)
             check_writable(path)
@@ -300,7 +331,7 @@ class ChatStore:
         elif not shared and record.exists():
             value = json.loads(record.read_text("utf-8"))["workspace"]
         else:
-            start = Path(os.path.expanduser(cwd or "/")).resolve()
+            start = real(os.path.expanduser(cwd or "/"))
             value = str(start) if start.is_dir() and opened and self._eligible(start, policy) else None
         self._process_pins[task_id] = value
         if not shared:

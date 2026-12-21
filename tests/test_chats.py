@@ -405,6 +405,11 @@ class Questions(Case):
         self.box("net white"); self.box("net allow a.example")
         self.assertEqual(go("https://a.example/x", "https://a.example/y")["content"], "THE-TEXT")
         page = go("https://a.example/x", "https://b.example/z"); self.assertNotIn("THE-TEXT", json.dumps(page)); self.assertIn("led to b.example", page["error"]); self.assertEqual(self.seen, [])
+        for final in ("http://[::1", "file:///etc/passwd", "", None):
+            page = go("https://a.example/x", final); self.assertNotIn("THE-TEXT", json.dumps(page)); self.assertIn("does not say which address", page["error"])
+        for odd in ("THE-TEXT", '["THE-TEXT"]', '{"results": "THE-TEXT"}', '{"results": ["THE-TEXT"]}'):
+            self.assertIn("could not check where", run("web_extract", {"urls": ["https://a.example/x"]}, lambda a: odd, session_id=self.sid))
+        failed = json.dumps({"error": "Content was inaccessible"}); self.assertEqual(run("web_extract", {"urls": ["https://a.example/x"]}, lambda a: failed, session_id=self.sid), failed)
         self.box("net manual"); self.reply = {"choice": "deny"}; self.assertNotIn("THE-TEXT", json.dumps(go("https://a.example/x", "https://c.example/")))
         self.assertEqual([(q["kind"], q["target"]) for q in self.seen], [("page", "c.example")])
     def test_the_home_folder_points_to_the_chats_own(self):
@@ -520,6 +525,28 @@ class Questions(Case):
         time.sleep(20)
         self.assertIn("no longer open to this chat", "\n".join(self.attach("next")))  # the agent learns it with the next message
         self.assertNotIn(f":{port} ", subprocess.run(["/usr/sbin/lsof", "-nP", "-iTCP", "-sTCP:LISTEN"], capture_output=True, text=True).stdout)
+    def test_a_udp_server_stops_when_its_port_closes(self):
+        import random, subprocess
+        port = random.randint(54001, 56000); self.box(f"serve {port}")
+        (PROJ / "udp.py").write_text(f"import socket, time\na = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); a.bind(('127.0.0.1', {port}))\ntime.sleep(60)\n")
+        shown = lambda: subprocess.run(["/usr/sbin/lsof", "-nP", f"-iUDP:{port}"], capture_output=True, text=True).stdout
+        self.run_(("terminal", {"command": "python3 udp.py", "background": True}), ("terminal", {"command": "sleep 3"}))
+        self.assertIn(str(port), shown()); self.box(f"serve rm {port}")
+        self.assertIn("no longer open to this chat", self.sh("sleep 1") + "\n".join(provider.told(self.sid))); self.assertEqual(shown(), "")
+    def test_letter_case_does_not_open_the_home_folder(self):
+        odd = lambda p: str(p).replace("/Users/", "/users/", 1)
+        hidden = provider.settings().hidden
+        for p in ("/users", odd(Path.home()), odd(Path.home() / ".hermes"), str(Path.home()).upper()):
+            for mode in ("ro", "rw"): self.assertRaises(ValueError, provider.chats.attach, self.sid, p, mode, hidden)
+        self.assertEqual(self.own()["files"], [])
+        given = provider.chats.attach(self.sid, odd(EXTRA), "ro", hidden); self.assertEqual(given["path"], str(EXTRA), "kept as the disk spells it")
+        self.assertIn("EXTRA-DATA", self.sh(f"cat '{odd(EXTRA)}/e.txt'")); self.assertIn("EXTRA-DATA", self.run_(("read_file", {"path": odd(EXTRA / "e.txt")}))[0]); self.assertEqual(self.seen, [])
+        # A rule written before the check knew better is left out instead of being followed.
+        provider.chats.update(self.sid, lambda d: d["files"].append({"id": 99, "path": odd(Path.home()), "mode": "ro"}))
+        (ROOT / "closed.txt").write_text("CLOSED-DATA"); self.assertNotIn("CLOSED-DATA", self.sh(f"cat '{ROOT}/closed.txt'"))
+    def test_guarded_names_are_plain_words(self):
+        from unittest import mock
+        with mock.patch.object(provider.chats, "_tools", lambda key: ["файл"]): self.assertRaisesRegex(ValueError, "Latin", provider.chats.guarded_names)
     def test_a_chat_without_a_project_is_told_where_it_works(self):
         from unittest import mock
         from hermes_cli.lifecycle import invoke_hook

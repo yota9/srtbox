@@ -180,16 +180,18 @@ def make_web_gate(chats: Chats, active: Callable[[], bool], provider: Any):
     def redirected(args: Any, session_id: str, chat: str, result: str) -> str:
         """A page may end at another address than the one asked for (a redirect). Hermes keeps the home network out; the
         chat's own lists are checked here: a page from a site closed to the chat is replaced by a refusal."""
-        try:
-            data = json.loads(result)
-        except ValueError:
-            return result
-        pages = [r for r in data.get("results", []) if isinstance(r, dict)] if isinstance(data, dict) else []
+        data = json.loads(result)  # an answer that cannot be read is not shown: see the caller
+        pages = data.get("results", []) if isinstance(data, dict) else None
+        if not isinstance(pages, list) or not all(isinstance(r, dict) for r in pages):
+            raise ValueError("web_extract answered in an unknown form")
         asked = {(h, p) for h, p, _ in (_wanted("web_extract", args) or [])}
         changed = False
         for page in pages:
             url = page.get("url")
             found = target(url) if isinstance(url, str) and url.strip() else None
+            if found is None and (page.get("content") or page.get("raw_content")):
+                page.update(content="", raw_content="", error="[srtbox] the page does not say which address it came from, so it is not shown")
+                changed = True
             if found is None or found in asked:
                 continue
             host, port = found

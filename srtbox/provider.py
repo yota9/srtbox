@@ -33,7 +33,7 @@ from .broker_client import BROKER_MAIN, ROOT, BrokerClient, BrokerError, find_no
 from .chats import SWITCH, Chats
 from .panel import Denials
 from .asking import Asker
-from .policy import NET_MODES, ChatStore, Policy, PolicyError, _inside, check_host, check_path, check_writable, clean_host, load_policy, check_trusted
+from .policy import NET_MODES, ChatStore, Policy, PolicyError, _inside, check_host, check_path, check_writable, clean_host, load_policy, check_trusted, real
 from .outputs import changed
 from .ports import address, listeners, loopback, pids_on, served, this_machine, usable as usable_ports
 from .staged import copy_of, hermes_note, is_skill_folder, skill_roots
@@ -112,9 +112,9 @@ def _nvm_bin() -> Path | None:
 def child_env(policy: Policy, workspace: Path | None, scratch: Path) -> dict[str, str]:
     """An allowlist: provider keys, tokens and agent sockets of the gateway never reach a command."""
     env = {k: os.environ[k] for k in _SAFE_ENV if os.environ.get(k)}
-    path = [p for p in os.environ.get("PATH", "").split(":") if os.path.isabs(p) and policy.visible(Path(p).resolve(), workspace, scratch)]
+    path = [p for p in os.environ.get("PATH", "").split(":") if os.path.isabs(p) and policy.visible(real(p), workspace, scratch)]
     # nvm's node, when the user opened its folder to the chat: first, as in the user's own terminal.
-    if (nvm := _nvm_bin()) is not None and policy.visible(nvm.resolve(), workspace, scratch):
+    if (nvm := _nvm_bin()) is not None and policy.visible(real(nvm), workspace, scratch):
         path.insert(0, str(nvm))
     cache = scratch / "cache"
     return env | _git_identity() | {
@@ -181,6 +181,7 @@ class SrtboxEnvironment(BaseEnvironment):
         self._bind_handled: dict[int, float] = {}
         self._watching = False
         self._serving = False
+        self._udp_servers: set[tuple[int, int]] = set()  # (pid, port) seen on a UDP port while it was open for a server
         super().__init__(cwd=str(self.start_dir), timeout=timeout)
         self._prefer_nonlogin = True
         try:
@@ -355,7 +356,7 @@ class SrtboxEnvironment(BaseEnvironment):
             if (kwargs.get("bounded_capture") or _SHELL_START.search(command)) and self._provider.chats.terminal(self._chat) == "off":
                 return {"output": "[srtbox] the terminal is off in this chat", "returncode": 126}
             target = Path(os.path.expanduser(cwd)) if cwd else None
-            if target is None or not target.is_dir() or not policy.visible(target.resolve(), self.workspace, self.scratch):
+            if target is None or not target.is_dir() or not policy.visible(real(target), self.workspace, self.scratch):
                 if cwd and cwd not in ("/root", "~"):
                     logger.debug("srtbox: %s is not open to this chat, starting in %s", cwd, self.start_dir)
                 cwd = "" if not cwd and Path(self.cwd).is_dir() else str(self.start_dir)
@@ -517,9 +518,12 @@ class SrtboxEnvironment(BaseEnvironment):
             return []
         owned = self._owner()
         listening = served(owned)
-        self._serving = any(proto == "tcp" or port in open_ports for _, port, _, proto in listening)
+        # A UDP socket does not say whether it serves or belongs to a client: one that was on an open port is a server.
+        udp = {(pid, port) for pid, port, _, proto in listening if proto == "udp"}
+        self._udp_servers = {s for s in udp if s[1] in open_ports or s in self._udp_servers}
+        self._serving = any(proto == "tcp" or (pid, port) in self._udp_servers for pid, port, _, proto in listening)
         for pid, port, host, proto in listening:
-            if pid in stopped or (proto == "udp" and port not in open_ports):  # other UDP sockets are a client's own
+            if pid in stopped or (proto == "udp" and (pid, port) not in self._udp_servers):
                 continue
             if not loopback(host):
                 why = f"it listened on {host}:{port}, which other machines can reach. Start it again {_LOOPBACK_HOW}"
@@ -899,7 +903,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
         if mode not in ("ro", "rw", "none"):
             raise PolicyError("mode must be ro, rw or none")
         if mode == "none":
-            path = Path(os.path.expanduser(raw)).resolve()  # a folder that is gone or no longer allowed can still be removed
+            path = real(os.path.expanduser(raw))  # a folder that is gone or no longer allowed can still be removed
         else:
             path = check_path("folder", raw, self.settings().hidden)
             if not path.exists():
@@ -907,7 +911,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
             if mode == "rw":
                 check_writable(path)
         with self._config_lock:
-            lists = {k: [v for v in self._setting(k) if Path(os.path.expanduser(v.strip())).resolve() != path] for k in ("read_paths", "write_paths")}
+            lists = {k: [v for v in self._setting(k) if real(os.path.expanduser(v.strip())) != path] for k in ("read_paths", "write_paths")}
             if mode != "none":
                 lists["read_paths" if mode == "ro" else "write_paths"].append(str(path))
             self._save(lists)
@@ -966,7 +970,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
 
     def project_for(self, cwd: str) -> str | None:
         """The project a chat started in *cwd* would get."""
-        path = Path(os.path.expanduser(cwd)).resolve() if cwd else None
+        path = real(os.path.expanduser(cwd)) if cwd else None
         return str(path) if path and path.is_dir() and self.store._eligible(path, self.settings()) else None
 
     def find_env(self, chat: str) -> SrtboxEnvironment | None:
@@ -1055,7 +1059,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
             if not projects_db.projects_db_path().is_file():
                 return []
             with projects_db.connect_closing() as conn:
-                groups = [[Path(f.path).resolve() for f in p.folders] for p in projects_db.list_projects(conn)]
+                groups = [[real(f.path) for f in p.folders] for p in projects_db.list_projects(conn)]
         except Exception:
             logger.debug("srtbox: could not read Hermes projects", exc_info=True)
             return []
@@ -1083,7 +1087,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
             if env is None:
                 return None
             path = Path(env.cwd) / path
-        return path.resolve()
+        return real(path)
 
     def with_pages(self, chat: str, policy: Policy) -> Policy:
         """The chat may read its copies of files Hermes gave it, and the folders of the skills it loaded, whatever its rights:
@@ -1096,13 +1100,13 @@ class SrtboxProvider(TerminalEnvironmentProvider):
 
     def open_skill(self, chat: str, folder: Path) -> None:
         """skill_view loaded this skill in the chat: its folder opens for reading, for as long as the chat lives."""
-        real = folder.resolve()  # the sandbox takes real paths only; a skill may be a link to a folder elsewhere
+        leads = real(folder)  # the sandbox takes real paths only; a skill may be a link to a folder elsewhere
         listed = self._skill_entries(chat)
-        if any(e["real"] == str(real) for e in listed):
+        if any(e["real"] == str(leads) for e in listed):
             return
         target = self.store.skills_list(chat)
         tmp = target.with_suffix(".tmp")
-        tmp.write_text(json.dumps([*listed, {"path": str(folder.absolute()), "real": str(real)}]), "utf-8")
+        tmp.write_text(json.dumps([*listed, {"path": str(folder.absolute()), "real": str(leads)}]), "utf-8")
         tmp.replace(target)
         audit.record("opened", chat, kind="skill", target=str(folder))
 
@@ -1122,9 +1126,9 @@ class SrtboxProvider(TerminalEnvironmentProvider):
             return []
         out = []
         for e in self._skill_entries(chat):
-            path, real = Path(e["path"]), Path(e["real"])
-            if is_skill_folder(path, roots) and path.resolve() == real and real.is_dir():
-                out.append(real)
+            path, leads = Path(e["path"]), Path(e["real"])
+            if is_skill_folder(path, roots) and real(path) == leads and leads.is_dir():
+                out.append(leads)
         return out
 
     def keep(self, chat: str, source: Path) -> Path | None:
@@ -1184,7 +1188,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
 
     def home_hint(self, chat: str, path: Path, mode: str = "ro") -> str | None:
         """Hermes tells a chat without a project that it works in the home folder; the agent then looks and writes there first."""
-        home = Path.home().resolve()
+        home = real(Path.home())
         if path != home and not (mode == "rw" and _nearest(path) == home):
             return None
         env = self.find_env(chat)
@@ -1198,7 +1202,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
     def temp_hint(self, path: Path, mode: str, scratch: Path | None) -> str | None:
         """Hermes tells the model to keep temporary files in its scratch folder, and models reach for /tmp: both are closed,
         and the chat has a temp folder of its own. Say so instead of asking the user about it."""
-        hermes = any(_inside(path, (h / "cache" / "scratch").resolve()) for h in {self._hermes_home, Path.home() / ".hermes"})
+        hermes = any(_inside(path, real(h / "cache" / "scratch")) for h in {self._hermes_home, Path.home() / ".hermes"})
         if not hermes and not (mode == "rw" and _inside(path, Path("/private/tmp"))):
             return None
         where = f"$TMPDIR ({scratch / 'tmp'})" if scratch else "$TMPDIR (run `echo $TMPDIR` in the terminal to see it)"

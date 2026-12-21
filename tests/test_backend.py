@@ -244,7 +244,7 @@ class Lifecycle(Chat):
         a, b = (provider.create_environment(cwd="/", timeout=30, task_id=f"session:{n}") for n in "xy"); a.execute("echo A > $TMPDIR/f; echo A > ../work/w")
         self.assertNotEqual(b.execute(f"cat {a.scratch}/work/w {a.scratch}/tmp/f")["returncode"], 0); a.cleanup(); b.cleanup()
     def test_settings_validation(self):
-        for bad in ({"write_paths": ["rel"]}, {"read_paths": ["/"]}, {"write_paths": ["/Users"]}, {"read_paths": [str(HH / "x")]}, {"network_mode": "ask"}): self.assertRaises(PolicyError, load_policy, lambda k, d=None: bad.get(k, d), HH)
+        for bad in ({"write_paths": ["rel"]}, {"read_paths": ["/"]}, {"write_paths": ["/Users"]}, {"read_paths": [str(HH / "x")]}, *({"read_paths": [p]} for p in ("/users", "/USERS", str(Path.home()).replace("/Users/", "/users/"), str(Path.home()).upper(), f"/System/Volumes/Data{Path.home()}", str(HH).upper())), {"network_mode": "ask"}): self.assertRaises(PolicyError, load_policy, lambda k, d=None: bad.get(k, d), HH)
 
 
 if __name__ == "__main__":

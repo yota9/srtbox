@@ -495,7 +495,13 @@ commands run. A list you cleared stays empty, and a deleted chat stays gone. The
 
 ### Tests
 
-Backend tests:
+Everything at once, about six minutes, with a summary at the end (a failed suite names its log):
+
+```bash
+tests/all.sh
+```
+
+Or one suite at a time. Backend tests:
 
 ```bash
 tests/run.sh

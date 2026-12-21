@@ -32,6 +32,9 @@ def tearDownModule():
 class Case(unittest.TestCase):
     def setUp(self):
         S.write_config(BASE); asked.clear(); answer[0] = "once"; self.sid = f"local-{self._testMethodName}-{time.time_ns()}"; self.agent = S.make_agent(M, self.sid)
+    def tearDown(self):
+        # Each test's chat has a broker of its own: closed here, so open files do not pile up over the run.
+        tt.cleanup_all_environments(); provider.close_all()
     def run_(self, *steps): return [str(r) for r in S.run(M, self.agent, *steps)]
     def sh(self, cmd): return self.run_(("terminal", {"command": cmd}))[0]
     def box(self, text, sid=None): return slash(text, session_id=sid or self.sid)
@@ -211,7 +214,7 @@ class Questions(Case):
     """The window is replaced by a function; everything behind it is real."""
     def setUp(self):
         super().setUp(); self.seen, self.reply = [], {"choice": "deny"}; provider.asker._request = self.window; provider.asker._refused.clear()
-    def tearDown(self): provider.asker._request = None
+    def tearDown(self): provider.asker._request = None; super().tearDown()
     def window(self, sid, name, payload, timeout):
         self.seen.append(payload); r = self.reply(payload) if callable(self.reply) else self.reply
         if r is None: raise type("E", (Exception,), {"reason": "unanswered"})()

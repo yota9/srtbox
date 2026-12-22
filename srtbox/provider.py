@@ -377,7 +377,7 @@ class SrtboxEnvironment(BaseEnvironment):
                 result["output"] = "\n".join([str(result.get("output", "")).rstrip(), *dict.fromkeys(stopped)])
         kind, text = getattr(self._local, "label", ("service", ""))
         if kind in ("command", "background") and text.strip():
-            self._provider.commands.add(self._chat, "command", text.strip()[:2000], "background" if kind == "background" else str(result.get("returncode")))
+            self._provider.commands.add(self._chat, "command", text.strip(), "background" if kind == "background" else str(result.get("returncode")))
         return result
 
     def _note_outputs(self, policy: Policy, started: float) -> None:
@@ -788,7 +788,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
         self.denials = Denials(self._announce, event="refused")
         self.visits = Denials(self._announce, keep=50, event="reached")  # sites the chat reached, newest first
         self.opened = Denials(self._announce, keep=50, event="opened")  # files the file tools were given, newest first
-        self.commands = Denials(self._announce, keep=100, event="ran")  # the terminal's commands and how they ended
+        self.commands = Denials(self._announce, keep=100, event="ran", size=20_000)  # the terminal's commands and how they ended
         self.searches = Denials(self._announce, keep=100, event="searched")  # web searches and the links they found
         self.links = Links(self._announce)  # hard links from open folders to files outside them
         self.repos = Repos()  # git repositories in the folders chats may write to

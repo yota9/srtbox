@@ -6,7 +6,7 @@ import {
   DialogDescription, DialogFooter, DialogHeader, DialogTitle, EmptyState, host, Input, PALETTE_AREA, queryClient, SegmentedControl,
   SESSION_ROW_AREAS, STATUSBAR_AREAS, Textarea, Tip, usePluginI18n, useQuery, useValue
 } from '@hermes/plugin-sdk'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const KEY = 'srtbox'
@@ -569,7 +569,44 @@ const ENDED = code => (code === 'background' ? T('запущена в фоне',
 // A server's port and how long it stays open; when it closes, the plugin stops the server.
 const portNote = p => `${T('порт', 'port')} ${p.port} ${p.until ? till(p.until) : T('для этого чата', 'for this chat')}`
 
-function Jobs({ jobs, commands, change, reload }) {
+// A command of the history. A long one shows four lines and an arrow that opens the rest; the list carries only its beginning.
+function Command({ command: c, whole }) {
+  const [open, setOpen] = useState(false)
+  const [full, setFull] = useState(null)
+  const [long, setLong] = useState(false)
+  const box = useRef(null)
+  useEffect(() => {
+    const look = () => box.current && !open && setLong(box.current.scrollHeight > box.current.clientHeight + 1)
+    look()
+    if (!globalThis.ResizeObserver || !box.current) return
+    const seen = new ResizeObserver(look)
+    seen.observe(box.current)
+    return () => seen.disconnect()
+  }, [open])
+  const text = async () => {
+    if (!c.cut || full !== null) return full ?? c.target
+    const got = await whole(c.id)
+    if (got !== null) setFull(got)
+    return got
+  }
+  const toggle = async () => {
+    if (!open && (await text()) === null) return
+    setOpen(!open)
+    if (open) setTimeout(() => box.current?.scrollIntoView({ block: 'nearest' }), 0) // closed from the middle of a long script
+  }
+  const take = async () => { const all = await text(); if (all !== null) copy(all) }
+  const label = open ? T('Свернуть', 'Collapse') : T('Показать целиком', 'Show in full')
+  return div('flex min-w-0 items-start gap-1',
+    div('min-w-0 flex-1',
+      jsx('button', { type: 'button', onClick: take, title: T('Скопировать', 'Copy'), 'aria-label': `${T('Скопировать', 'Copy')}: ${c.target}`,
+        className: 'w-full cursor-pointer rounded text-left hover:bg-(--chrome-action-hover)',
+        children: jsx('div', { ref: box, className: `${open ? '' : 'line-clamp-4 '}font-mono text-xs break-all whitespace-pre-wrap`, children: open ? full ?? c.target : c.target }) }),
+      div(muted, `${ENDED(c.reason)} · ${ago(c.at)}${c.count > 1 ? ` · ×${c.count}` : ''}`)),
+    // The arrow stays in sight, below the window's cross, while a long script scrolls; its place is kept in every row, so the text does not jump.
+    jsx('div', { className: 'shrink-0', style: { width: '1.5rem', position: 'sticky', top: '2rem' }, children: (open || long || c.cut) && jsx(Button, { size: 'xs', variant: 'text', onClick: toggle, title: label, 'aria-label': label, 'aria-expanded': open, children: jsx(Codicon, { name: open ? 'chevron-up' : 'chevron-down', size: '0.875rem' }) }) }))
+}
+
+function Jobs({ jobs, commands, change, reload, whole }) {
   const [open, setOpen] = useState(false)
   const stop = async id => {
     if (await change({ action: 'stop', ...(id === undefined ? {} : { id }) })) setTimeout(reload, 400) // the killed ones take a moment to go
@@ -585,12 +622,11 @@ function Jobs({ jobs, commands, change, reload }) {
       div('flex flex-wrap gap-1.5', jobs.length > 1 && small(T('Завершить все', 'Stop all'), () => stop()), commands && small(`${T('История команд', 'Command history')}: ${commands.length}`, () => setOpen(true))),
       commands && jsx(Window, {
         open, onClose: () => setOpen(false), title: T('Команды этого чата', 'Commands of this chat'),
-        hint: T('Что агент выполнял в терминале, последние 100. Щелчок по команде копирует её. Повторы собраны в одну строку. Код execute_code сюда не попадает.',
-          'What the agent ran in the terminal, the last 100. Click a command to copy it. Repeats are folded into one row. execute_code is not listed.'),
+        hint: T('Что агент выполнял в терминале, последние 100. Щелчок по команде копирует её целиком, стрелка раскрывает длинную. Повторы собраны в одну строку. Код execute_code сюда не попадает.',
+          'What the agent ran in the terminal, the last 100. Click a command to copy all of it; the arrow opens a long one. Repeats are folded into one row. execute_code is not listed.'),
         children: div('flex min-w-0 flex-col gap-2',
           commands.length ? null : div(muted, T('Пока ничего.', 'Nothing yet.')),
-          ...commands.map(c => div('min-w-0', jsx(Copyable, { text: c.target, className: 'line-clamp-4 font-mono text-xs break-all whitespace-pre-wrap' }),
-            div(muted, `${ENDED(c.reason)} · ${ago(c.at)}${c.count > 1 ? ` · ×${c.count}` : ''}`))),
+          ...commands.map(c => jsx(Command, { command: c, whole }, c.id)),
           commands.length > 0 && jsx('div', { children: small(T('Очистить список', 'Clear the list'), () => change({ action: 'clear_commands' }), 'text') }))
       })
     ]
@@ -718,6 +754,16 @@ function Panel() {
       host.notify({ kind: 'error', title: T('Окно выбора не открылось', 'The window did not open'), message: reason(e) })
     }
   }
+  const whole = async id => { // the full text of a command in the history
+    try {
+      const { text } = await call('command', sessionId, { ...where, id })
+      if (text !== null) return text
+      host.notify({ kind: 'info', message: T('Этой команды уже нет в истории.', 'This command is no longer in the history.') })
+    } catch (e) {
+      host.notify({ kind: 'error', title: T('Команда не прочитана', 'The command was not read'), message: reason(e) })
+    }
+    return null
+  }
   const reveal = async path => {
     try {
       await call('reveal', sessionId, { ...where, path })
@@ -762,7 +808,7 @@ function Panel() {
     data.net && data.search && jsx(Search, { state: data.search, net: data.net, searches: data.searches, change }),
     data.files && jsx(Files, { data, change, choose, reveal }, `files:${sessionId ?? storedId ?? name}`),
     data.net && jsx(Denials, { denials: data.denials, net: data.net, change }),
-    !draft && jsx(Jobs, { jobs: data.jobs ?? [], commands: data.commands, change, reload: () => queryClient.invalidateQueries({ queryKey }) }))
+    !draft && jsx(Jobs, { jobs: data.jobs ?? [], commands: data.commands, change, whole, reload: () => queryClient.invalidateQueries({ queryKey }) }))
 }
 
 // --- marks in the chat list: one request for all visible rows ---

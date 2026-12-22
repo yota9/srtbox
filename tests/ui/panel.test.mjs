@@ -144,3 +144,28 @@ test('right click on a folder: Finder, copy, mode', async () => {
   await p.click('Показать в Finder')
   assert.deepEqual(p.calls('reveal').map(c => c[1].path), ['/Users/me/src/weather-app'])
 })
+
+test('a long command in the history opens and closes, and is copied whole', async () => {
+  const p = await pane(), copied = []
+  Object.defineProperty(p.w.navigator, 'clipboard', { value: { writeText: async t => { copied.push(t) } } })
+  await p.click('История команд: 4')
+  await p.until("print('step 1'")
+  const arrows = label => [...p.w.document.querySelectorAll(`button[aria-label="${label}"]`)], go = async b => { b.click(); await new Promise(r => setTimeout(r, 150)) }
+  assert.equal(arrows('Показать целиком').length, 1, 'only the long one has an arrow')
+  assert.ok(!p.text().includes("print('step 40'"))
+  const row = () => [...p.w.document.querySelectorAll('button')].find(b => b.textContent.startsWith('python3 - <<'))
+  await go(row())
+  assert.match(copied[0], /step 40.*\nEOF$/s, 'a closed row copies all of it too')
+  await go(arrows('Показать целиком')[0])
+  assert.ok(p.text().includes("print('step 40'") && !row().querySelector('.line-clamp-4'))
+  assert.equal(p.calls('policy.command').length, 1, 'read once')
+  await go(arrows('Свернуть')[0])
+  assert.ok(!p.text().includes("print('step 40'") && row().querySelector('.line-clamp-4'))
+  assert.deepEqual(p.errors, [])
+
+  const q = await pane()
+  q.w.gone = true
+  await q.click('История команд: 4')
+  await go([...q.w.document.querySelectorAll('button[aria-label="Показать целиком"]')][0])
+  assert.ok(q.w.document.getElementById('toast').textContent.includes('уже нет в истории') && !q.text().includes("print('step 40'"))
+})

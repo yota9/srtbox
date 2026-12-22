@@ -37,7 +37,7 @@ in Hermes Desktop or with the `/sandbox` command.
 - **Tools outside the sandbox are gated.** Browser control, `computer_use`, page previews and MCP servers run on
   the host. Each has an *On / Ask / Off* switch per chat.
 - **MCP servers in a sandbox.** `srt-mcp` starts an MCP server inside srt with its own folders and sites.
-- **Visibility.** The pane lists what the chat ran, what it searched the web for and the links it got, which sites it
+- **Visibility.** The pane lists what the chat ran (an arrow opens a long command in full), what it searched the web for and the links it got, which sites it
   reached, which files it opened and which files its commands made or changed (with a *Made and changed* filter), recent refusals and its running processes. You can
   stop a process with one click, and right-click a folder or file to show it in Finder. The lists survive a restart
   of Hermes.

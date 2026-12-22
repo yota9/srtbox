@@ -1179,6 +1179,12 @@ class Guard(Case):
         self.sh("echo one"); self.sh("echo one"); self.sh("exit 3"); self.box("terminal off"); self.sh("echo never"); self.box("terminal on")
         got = get(); self.assertEqual(got[:2], [("exit 3", "3", 1), ("echo one", "0", 2)]); self.assertNotIn("echo never", [g[0] for g in got]); self.assertFalse(any("printf" in g[0] or "srtbox" in g[0] for g in got), got)
         self.assertEqual(mgr._plugin_rpc_methods["plugin.srtbox.policy.get"]({}, session_id="local-other" + self.sid)["commands"], []); self.assertEqual(mgr._plugin_rpc_methods["plugin.srtbox.policy.change"]({"action": "clear_commands"}, session_id=self.sid)["commands"], [])
+    def test_a_long_command_is_kept_whole(self):
+        rpc = lambda name, sid=self.sid, **k: mgr._plugin_rpc_methods[f"plugin.srtbox.policy.{name}"](k, session_id=sid); script = lambda last: "cat <<'EOF' >/dev/null\n" + "строка\n" * 600 + f"{last}\nEOF"
+        self.sh(script("one")); self.sh(script("two")); self.sh("echo short"); rows = rpc("get")["commands"]; self.assertEqual([(len(r["target"]), r["cut"]) for r in rows], [(10, False), (500, True), (500, True)], "the same beginning, still two rows")
+        whole = lambda: [rpc("command", id=r["id"])["text"] for r in rpc("get")["commands"]]; self.assertEqual(whole(), ["echo short", script("two"), script("one")])
+        provider.commands.forget(self.sid); provider._restore_journals(); self.assertEqual(whole(), ["echo short", script("two"), script("one")], "after a restart too"); self.sh(script("two")); self.assertEqual([r["count"] for r in rpc("get")["commands"]], [2, 1, 1], "a repeat joins its row")
+        self.assertIsNone(rpc("command", sid="local-other" + self.sid, id=rows[1]["id"])["text"], "another chat's command"); self.assertIsNone(rpc("command", id=None)["text"]); provider.commands.add(self.sid, "command", "x" * 30_000, "0"); self.assertEqual(len(whole()[0]), 20_000)
     def test_file_refusal_is_explained(self):
         self.sh("true"); r = self.run_(("read_file", {"path": f"{EXTRA}/e.txt"}), ("search_files", {"pattern": "x", "path": str(EXTRA)})); [self.assertIn("not open to this chat", x) for x in r]
     def test_broken_settings_fail_closed(self):

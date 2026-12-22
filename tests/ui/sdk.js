@@ -22,10 +22,11 @@ import { atom } from 'nanostores'
 export { atom }
 export const queryClient = new QueryClient()
 const now = () => Math.floor(Date.now() / 1000)
+const SCRIPT = `python3 - <<'EOF'\nimport json\n${Array.from({ length: 40 }, (_, i) => `print('step ${i + 1}', json.dumps({'day': ${i + 1}}))`).join('\n')}\nEOF`
 const S = window.S = { instructions: 'Отвечай кратко.', patient: false, ask_seconds: 60, language: new URLSearchParams(location.search).get('force') || 'auto', jobs: [{ id: 11, kind: 'command', command: 'npm run build', at: now() - 5 }, { id: 12, kind: 'background', command: 'cd /Users/me/src/weather-app && npm run dev -- --port 5173', at: now() - 900, ports: [{ port: 5173, until: now() + 420 }] }, { id: 13, kind: 'python', command: '', at: now() - 9000 }], project_mode: 'rw', serve: [{ port: 5173, until: now() + 420 }, { port: 8001 }], active: true, taint: { tool: 'terminal → wttr.in', at: now() - 300 }, terminal: { value: 'on', own: false }, search: { value: 'on', own: false }, host: { value: 'approve', own: false },
   mcp: [{ name: 'notes', id: 'a', where: '/Users/me/.local/bin/notes-mcp', live: true, value: 'approve', common: 'approve' }, { name: 'docs-search', id: 'b', where: 'http://127.0.0.1:8080/mcp/message', live: false, value: 'approve', common: 'approve' }],
   trusted: { own: ['pypi.org'], common: ['registry.npmjs.org'] },
-  commands: [{ kind: 'command', target: 'npm run build', reason: '2', count: 3, at: now() - 30 }, { kind: 'command', target: 'git status', reason: '0', count: 1, at: now() - 200 }, { kind: 'command', target: "npm run dev -- --port 5173 > /tmp/dev.log", reason: 'background', count: 1, at: now() - 900 }],
+  commands: [{ kind: 'command', id: 'long', cut: true, target: SCRIPT.slice(0, 500), reason: '0', count: 1, at: now() - 10 }, { kind: 'command', id: 'build', target: 'npm run build', reason: '2', count: 3, at: now() - 30 }, { kind: 'command', id: 'status', target: 'git status', reason: '0', count: 1, at: now() - 200 }, { kind: 'command', id: 'dev', target: "npm run dev -- --port 5173 > /tmp/dev.log", reason: 'background', count: 1, at: now() - 900 }],
   searches: [{ kind: 'search', target: 'open-meteo API free forecast JSON example', reason: 'web_search', count: 1, at: now() - 150, more: { found: 3, links: [{ title: 'Weather Forecast API | Open-Meteo.com', url: 'https://open-meteo.com/en/docs' }, { title: 'open-meteo/open-meteo: Free Weather Forecast API', url: 'https://github.com/open-meteo/open-meteo' }, { title: '', url: 'https://example.org/weather' }] } }, { kind: 'search', target: 'vite proxy websocket 5173', reason: 'web_search', count: 2, at: now() - 1100, more: { error: 'HTTP 429' } }, { kind: 'search', target: 'weather-app qzx', reason: 'web_search', count: 1, at: now() - 1500, more: { found: 0, links: [] } }],
   opened: [{ kind: 'file', target: '/Users/me/src/weather-app/dist/index.html', reason: 'terminal', count: 1, at: now() - 30 }, { kind: 'file', target: '/Users/me/src/weather-app/src/api.ts', reason: 'patch', count: 4, at: now() - 60 }, { kind: 'file', target: '/Users/me/src/weather-app/README.md', reason: 'read_file', count: 1, at: now() - 700 }, { kind: 'file', target: '/Users/me/src/weather-app', reason: 'search_files', count: 2, at: now() - 900 }],
   visits: [{ kind: 'net', target: 'wttr.in', reason: 'terminal', count: 3, at: now() - 120, trusted: false }, { kind: 'net', target: 'pypi.org', reason: 'terminal', count: 14, at: now() - 900, trusted: true }, { kind: 'net', target: 'docs.python.org', reason: 'web_extract', count: 1, at: now() - 2000, trusted: false }],
@@ -47,6 +48,7 @@ export const host = {
   notify: n => { window.calls.push(['notify', n.message]); document.getElementById('toast').textContent = (n.title ? n.title + ': ' : '') + n.message },
   request: async (m, p) => {
     window.calls.push([m, p])
+    if (m.endsWith('policy.command')) return { text: window.gone ? null : SCRIPT }
     if (m.endsWith('reveal')) return { ok: true }
     if (m.endsWith('pick')) return { chosen: await window.chosen ?? [] }
     if (p.action === 'instructions') (p.draft ? D : LIVE).instructions = p.value.trim()

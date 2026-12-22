@@ -3,6 +3,7 @@ control the session it names; everything else in the params is validated here.""
 from __future__ import annotations
 
 import collections
+import hashlib
 import logging
 import subprocess
 import os
@@ -18,15 +19,16 @@ from .policy import MACOS, SYSTEM, PolicyError, check_host, clean_host, linked, 
 
 logger = logging.getLogger(__name__)
 _KEEP = 30
+_ROW = 500  # characters of a row the pane reads every time
 
 
 class Denials:
     """The last refusals of each chat, for the panel; with keep=, the sites a chat reached. In memory only: they say what a
     command tried, not what is allowed."""
 
-    def __init__(self, changed: Callable[[str], None], keep: int = _KEEP, event: str = ""):
-        """event: the name of these rows in the audit file; empty for none."""
-        self._changed, self._lock, self._keep, self._event = changed, threading.Lock(), keep, event
+    def __init__(self, changed: Callable[[str], None], keep: int = _KEEP, event: str = "", size: int = _ROW):
+        """event: the name of these rows in the audit file; empty for none. size: how much of a row's text is kept."""
+        self._changed, self._lock, self._keep, self._event, self._size = changed, threading.Lock(), keep, event, size
         self._chats: dict[str, collections.OrderedDict[tuple, dict]] = {}
         self._told: dict[str, float] = {}
 
@@ -35,11 +37,11 @@ class Denials:
         if not chat or not target:
             return
         if self._event:
-            audit.record(self._event, chat, kind=kind, target=target[:2000], reason=reason or None, more=more)
-        now = time.time()
+            audit.record(self._event, chat, kind=kind, target=target[:max(2000, self._size)], reason=reason or None, more=more)
+        now, target = time.time(), target[:self._size]
         with self._lock:
             rows = self._chats.setdefault(chat, collections.OrderedDict())
-            row = rows.pop((kind, target), {"kind": kind, "target": target[:500], "count": 0})
+            row = rows.pop((kind, target), {"kind": kind, "target": target, "count": 0})
             row.update(count=row["count"] + 1, at=int(now), reason=reason[:300], **({} if more is None else {"more": more}))
             rows[(kind, target)] = row
             while len(rows) > self._keep:
@@ -52,11 +54,12 @@ class Denials:
 
     def restore(self, chat: str, kind: str, target: str, reason: str, at: int, more: dict | None = None) -> None:
         """A row read back from the audit file after a restart: neither written there again nor announced."""
+        target = target[:self._size]
         with self._lock:
             rows = self._chats.setdefault(chat, collections.OrderedDict())
-            row = rows.pop((kind, target[:500]), {"kind": kind, "target": target[:500], "count": 0})
+            row = rows.pop((kind, target), {"kind": kind, "target": target, "count": 0})
             row.update(count=row["count"] + 1, at=at, reason=reason[:300], **({} if more is None else {"more": more}))
-            rows[(kind, target[:500])] = row
+            rows[(kind, target)] = row
             while len(rows) > self._keep:
                 rows.popitem(last=False)
 
@@ -67,9 +70,13 @@ class Denials:
     def forget(self, chat: str, kind: str = "", target: str = "") -> None:
         with self._lock:
             if target:
-                self._chats.get(chat, {}).pop((kind, target), None)
+                self._chats.get(chat, {}).pop((kind, target[:self._size]), None)
             else:
                 self._chats.pop(chat, None)
+
+
+def _id(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
 
 
 class Panel:
@@ -135,7 +142,7 @@ class Panel:
         out["search"] = {"value": self._chats.search(chat, policy.net["mode"]), "own": data["search"] is not None}
         out["patient"], out["ask_seconds"] = bool(data.get("patient")), self._p.ask_seconds()
         out["instructions"] = data.get("instructions") or ""
-        out["commands"] = self._p.commands.of(chat)
+        out["commands"] = [{**c, "id": _id(c["target"]), "target": c["target"][:_ROW], "cut": len(c["target"]) > _ROW} for c in self._p.commands.of(chat)]
         out["searches"] = self._p.searches.of(chat)
         out["opened"] = self._p.opened.of(chat)
         out["visits"] = [{**v, "trusted": self._chats.trusted_site(chat, v["target"])} for v in self._p.visits.of(chat)]
@@ -159,6 +166,11 @@ class Panel:
         out["siblings"] = self._p.project_siblings(chat, Path(project) if project else None)
         out["files"] = [{"until": f.get("until"), "id": f["id"], "path": f["path"], "mode": f["mode"], "usable": usable(Path(f["path"])), "common": common.get(f["path"]), "links": self._p.links.of(f["path"])} for f in data["files"]]
         return out
+
+    def command(self, params: dict, *, session_id: str | None = None, **_: Any) -> dict:
+        """The whole text of a command in the chat's history: `get` sends only its beginning. None when it is no longer there."""
+        chat = self._chat(params, session_id)
+        return {"text": next((c["target"] for c in self._p.commands.of(chat) if _id(c["target"]) == params.get("id")), None)}
 
     def badges(self, params: dict, **_: Any) -> dict:
         """Sidebar marks for many chats at once: the state of switches only, no paths and no sites."""

@@ -67,7 +67,7 @@ const openAttachedFolders = async message => {
       if (!['temp', 'chat', 'all'].includes(answer.choice)) continue
       await call('change', sessionId, answer.choice === 'all'
         ? { ...where, action: 'common_folder', path: folder.path, mode: answer.mode }
-        : { ...where, action: 'attach', path: folder.path, mode: answer.mode, temp: answer.choice === 'temp' })
+        : { ...where, action: 'attach', path: folder.path, mode: answer.mode, temp: answer.choice === 'temp', exact: true })
       opened.push({ path: folder.path, raw: folder.raw, mode: answer.mode })
     }
   } catch (e) {
@@ -80,9 +80,27 @@ const openAttachedFolders = async message => {
   return { ...message, attachments: rest, text: message.text.trim() ? `${message.text}\n\n${note}` : note }
 }
 
+// A file the user attached to the message opens to the chat for reading, that file alone: Hermes gives the model its text, or
+// only its name (a PDF, a large file), and the model may want to read it. Taken from the attachment and never from the text of a
+// message: Hermes writes messages too, and a command could print a reference there. A failure leaves the file closed.
+const openAttachedFiles = async message => {
+  const files = (message.attachments ?? []).filter(a => a.kind === 'file' && a.path?.startsWith('/')).map(a => a.path)
+  if (!files.length) return
+  const sessionId = host.state.focusedSessionId.get()
+  const where = { cwd: host.state.cwd.get(), ...(sessionId ? {} : { draft: draftName() }) }
+  try {
+    const found = (await call('check', sessionId, { ...where, files })).files ?? []
+    for (const path of found) await call('change', sessionId, { ...where, action: 'attach', path, mode: 'ro', exact: true })
+    if (found.length) void queryClient.invalidateQueries({ queryKey: [KEY] })
+  } catch (e) {
+    host.notify({ kind: 'error', title: T('Файл не открыт', 'File not opened'), message: reason(e) })
+  }
+}
+
 // Runs on every send. Marks the session created next as the one those rights are for. Hermes sends the message anyway
 // if this throws, so when picked rights cannot be handed over, the message is held back instead.
 const beforeSend = async original => {
+  await openAttachedFiles(original)
   const message = await openAttachedFolders(original)
   if (host.state.focusedSessionId.get() || host.state.focusedStoredSessionId.get()) return message
   try {

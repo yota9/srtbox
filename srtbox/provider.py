@@ -919,10 +919,10 @@ class SrtboxProvider(TerminalEnvironmentProvider):
             self._save(lists)
         return path
 
-    def give(self, chat: str, raw: str, mode: str, *, until: float | None = None, everyone: bool = False, project: Path | None = None) -> dict:
+    def give(self, chat: str, raw: str, mode: str, *, until: float | None = None, everyone: bool = False, project: Path | None = None, exact: bool = False) -> dict:
         """The user opens *raw*: to this chat, or to all of them and so to this one too, whatever it had before."""
         if not everyone:
-            grant = self.chats.attach(chat, raw, mode, self.settings().hidden, until=until, project=project)
+            grant = self.chats.attach(chat, raw, mode, self.settings().hidden, until=until, project=project, exact=exact)
             self.links.again(grant["path"])
             return grant
         path = self.set_common_folder(raw, mode)

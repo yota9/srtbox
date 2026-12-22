@@ -56,6 +56,14 @@ test('file policy', () => {
     { allowWrite: ['/tmp/a*'] }, { allowWrite: ['/tmp/r/.git/hooks'] }, { allowWrite: ['/tmp/r/.GIT/hooks'] }, { allowwrite: [] }, [] ]) assert.throws(() => buildFs(bad), JSON.stringify(bad))
 })
 
+test('a file granted alone: the temporary file Hermes writes beside it, and only for writing', () => {
+  const beside = '/private/etc/.hermes-tmp.*', has = fs => [fs.allowRead, fs.allowWrite].map(l => l.includes(beside))
+  assert.deepEqual(has(buildFs({ allowWrite: ['/private/etc/hosts'] })), [true, true])
+  assert.ok(!JSON.stringify(buildFs({ allowWrite: ['/private/etc/hosts'], guard: ['AGENTS.md'] }).denyWrite).includes('hosts'), 'the file can be replaced')
+  assert.deepEqual(has(buildFs({ allowRead: ['/private/etc/hosts'] })), [false, false])
+  assert.ok(!JSON.stringify(buildFs({ allowWrite: ['/opt/homebrew', '/private/tmp/none.txt'] })).includes('hermes-tmp'), 'a folder needs none')
+})
+
 test('guarded names: closed under every writable folder, nothing that leads out', () => {
   const fs = buildFs({ allowWrite: ['/opt/homebrew'], guard: ['AGENTS.md', '.github/workflows'] })
   for (const p of ['/opt/homebrew/**/AGENTS.md', '/opt/homebrew/**/.github/workflows/**']) assert.ok(fs.denyWrite.includes(p), p)

@@ -9,6 +9,7 @@ def register(ctx) -> None:
     from .srtbox.mcp import Servers
     from .srtbox.panel import Panel
     from .srtbox.web import make_preview_gate, make_web_gate
+    from .srtbox.refs import make_notice_hook, make_output_hook, make_refs_gate, make_subagent_hooks
     from .srtbox.staged import make_attach_hook, make_made_gate, make_no_project_hook, make_report_gate, make_skill_gate, make_notes_gate, make_notes_hook, make_refs_hook, make_instructions_hook
     from .srtbox.provider import SrtboxProvider
 
@@ -25,6 +26,11 @@ def register(ctx) -> None:
     ctx.register_middleware("tool_execution", fail_closed(make_report_gate(provider.chats, provider.active, provider)))
     ctx.register_middleware("tool_execution", fail_closed(make_made_gate(provider.chats, provider.active, provider)))
     ctx.register_middleware("tool_execution", fail_closed(make_skill_gate(provider.chats, provider.active, provider)))
+    ctx.register_middleware("tool_execution", fail_closed(make_refs_gate(provider.active)))
+    ctx.register_hook("transform_terminal_output", make_output_hook())
+    for name, hook in zip(("subagent_start", "transform_llm_output"), make_subagent_hooks()):
+        ctx.register_hook(name, hook)
+    ctx.register_hook("pre_llm_call", make_notice_hook(provider.active))
     ctx.register_hook("pre_llm_call", make_attach_hook(provider.chats, provider.active, provider))
     ctx.register_hook("pre_llm_call", make_no_project_hook(provider.chats, provider.active, provider))
     ctx.register_hook("pre_llm_call", make_notes_hook(provider.chats, provider.active, provider))

@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from .chats import Chats
 from .policy import _inside, real
+from .refs import typed
 
 logger = logging.getLogger(__name__)
 _FILE_REF = re.compile(r'@file:(?:"([^"]+)"|`([^`]+)`|(\S+))')
@@ -117,7 +118,7 @@ def make_attach_hook(chats: Chats, active: Callable[[], bool], provider: Any):
             return None
         try:
             chat, lines = chats.resolve(session_id), []
-            for raw, path in _attached(user_message):
+            for raw, path in _attached(typed(user_message)):  # not references inside an attached file
                 copy = provider.keep(chat, path)
                 lines.append(f"{raw} → {copy}" if copy else f"{raw}: too large to copy, ask the user to put it in a folder of the chat")
         except Exception:
@@ -143,7 +144,7 @@ def make_refs_hook(chats: Chats, active: Callable[[], bool], provider: Any):
                 return None  # a project: Hermes and the tools start in the same folder
             from agent.runtime_cwd import scoped_session_cwd
             base, uploads, lines = Path(scoped_session_cwd() or Path.home()).expanduser(), attachment_dirs(), []
-            for m in _PATH_REF.finditer(user_message):
+            for m in _PATH_REF.finditer(typed(user_message)):
                 raw = (m[2] or m[3] or m[4] or "").rstrip(".,;)]}")
                 path_text = _LINES.sub("", raw) if m[1] == "file" else raw
                 if not path_text or Path(path_text).expanduser().is_absolute() or path_text.startswith("~"):

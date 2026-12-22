@@ -1,7 +1,7 @@
 // Turns a chat's file grants into srt filesystem config.
-import { realpathSync } from 'node:fs'
+import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, join, normalize, sep } from 'node:path'
+import { dirname, isAbsolute, join, normalize, sep } from 'node:path'
 
 // srt protects these names itself, but on macOS only under the manager's own cwd. Each writable root needs them spelled out.
 export const PROTECTED_FILES = ['.gitconfig', '.gitmodules', '.bashrc', '.bash_profile', '.zshrc', '.zprofile', '.zshenv', '.zlogin',
@@ -42,6 +42,11 @@ function protectedUnder(root) {
     ...PROTECTED_GIT.flatMap(g => [`${root}/.git/${g}`, `${root}/**/.git/${g}`])]
 }
 
+// Hermes' write_file and patch write a temporary file next to the target and rename it over, so a file granted alone needs that
+// name in its folder as well (tools/builtin/files/operations.py, _atomic_write). A pattern: the names hold no * ? [ ] { }.
+const besideFile = path => `${dirname(path)}/.hermes-tmp.*`
+const isFile = path => { try { return statSync(path).isFile() } catch { return false } }
+
 // Relative names such as AGENTS.md or .github/workflows: plain words, no way up or out.
 const GUARD_NAME = /^(?!.*(?:^|\/)\.\.?(?:\/|$))[\w.-]+(?:\/[\w.-]+)*$/
 
@@ -71,12 +76,15 @@ export function buildFs(fs = {}) {
     if (/[*?[\]{}]/.test(p)) throw new Error(`${p}: a writable folder's path cannot contain * ? [ ] { }`)
     if ([...PROTECTED_FILES, ...PROTECTED_DIRS].some(n => `${p}/`.toLowerCase().includes(`/${n}/`))) throw new Error(`${p} is a protected location`)
   }
+  const beside = [...new Set(allowWrite.filter(isFile).map(besideFile))]
+  // Names are protected inside folders. For a file such rules match nothing, yet srt would forbid replacing the file itself.
+  const folders = allowWrite.filter(p => !isFile(p))
   return {
     denyRead: [literal(home), ...denyRead.map(literal)],
-    allowRead: [...new Set([...allowRead, ...allowWrite, ...scratch])].map(literal),
-    allowWrite: [...new Set([...allowWrite, ...scratch])].map(literal),
+    allowRead: [...[...new Set([...allowRead, ...allowWrite, ...scratch])].map(literal), ...beside],
+    allowWrite: [...[...new Set([...allowWrite, ...scratch])].map(literal), ...beside],
     // srt opens this one to every command; chats must not share a folder.
-    denyWrite: [literal('/private/tmp/claude'), ...allowWrite.flatMap(protectedUnder), ...allowWrite.flatMap(r => guardUnder(r, guard)),
+    denyWrite: [literal('/private/tmp/claude'), ...folders.flatMap(protectedUnder), ...folders.flatMap(r => guardUnder(r, guard)),
       ...denyWrite.map(literal)],
   }
 }

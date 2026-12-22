@@ -14,7 +14,7 @@ from typing import Any, Callable
 from . import audit, lang
 from .asking import TEMPORARY, looks_secret
 from .chats import DRAFT, Chats, usable
-from .policy import MACOS, SYSTEM, PolicyError, check_host, clean_host, real
+from .policy import MACOS, SYSTEM, PolicyError, check_host, clean_host, linked, real
 
 logger = logging.getLogger(__name__)
 _KEEP = 30
@@ -177,10 +177,12 @@ class Panel:
         return {"badges": out, "language": lang.chosen()}
 
     def check(self, params: dict, *, session_id: str | None = None, **_: Any) -> dict:
-        """Folders the user is attaching to a message: which of them are closed to the chat, and may be opened."""
-        chat, paths = self._chat(params, session_id), params.get("paths")
-        if not isinstance(paths, list) or not self._p.active():
-            return {"closed": []}
+        """What the user is attaching to a message: the folders (paths) and files that are closed to the chat and may be opened.
+        Files open without a question, so one that looks like a key is left out, and one reached through a link: a command may have
+        put the link there, and the user sees only its name. The window with the question is for those."""
+        chat, paths, files = self._chat(params, session_id), params.get("paths") or [], params.get("files") or []
+        if not isinstance(paths, list) or not isinstance(files, list) or not self._p.active():
+            return {"closed": [], "files": []}
         policy = self._chats.effective(chat, self._p.settings())
         places = self._p.places(chat) or (self._project(chat, params), None)
         out = []
@@ -188,7 +190,23 @@ class Panel:
             path = real(raw)
             if path.is_dir() and not policy.visible(path, *places) and self._p.asker._candidates(path, "ro"):
                 out.append({"path": str(path), "raw": raw, "secret": looks_secret(path)})
-        return {"closed": out, "home": str(Path.home()), "project": str(places[0]) if places[0] else None, "taint": bool(self._chats.get(chat)["taint"])}
+        single = []
+        for raw in [p for p in files if isinstance(p, str) and p.startswith("/")][:20]:
+            path = real(raw)
+            if (path.is_file() and not linked(raw, path) and not policy.visible(path, *places) and not looks_secret(path) and not self._denied(path)
+                    and {"path": str(path), "folder": False} in self._p.asker._candidates(path, "ro")):
+                single.append(str(path))
+        return {"closed": out, "files": list(dict.fromkeys(single)), "home": str(Path.home()), "project": str(places[0]) if places[0] else None, "taint": bool(self._chats.get(chat)["taint"])}
+
+    @staticmethod
+    def _denied(path: Path) -> bool:
+        """A file Hermes itself does not give to a model."""
+        try:
+            from agent.context_references import _ensure_reference_path_allowed
+            _ensure_reference_path_allowed(path)
+            return False
+        except Exception:
+            return True
 
     # --- changing ---
     def change(self, params: dict, *, session_id: str | None = None, **_: Any) -> dict:
@@ -279,7 +297,7 @@ class Panel:
             before = next((f.get("until") for f in data["files"] if f["path"] == path), None) if params.get("keep") is True else None
             if params.get("temp") is True:
                 before = time.time() + TEMPORARY
-            self._p.give(chat, path, text("mode"), until=before, project=self._project(chat, params))
+            self._p.give(chat, path, text("mode"), until=before, project=self._project(chat, params), exact=params.get("exact") is True)
             self._p.denials.forget(chat, "file", path)
         elif action == "revoke":
             ident = params.get("id")

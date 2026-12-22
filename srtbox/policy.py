@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -80,6 +81,12 @@ class PolicyError(ValueError):
 
 def _inside(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
+
+
+def linked(raw: str, path: Path) -> bool:
+    """Does *raw* lead to *path*, its real path, through a link? Then its name says nothing about what it opens."""
+    plain = lambda p: unicodedata.normalize("NFC", str(p)).casefold()  # the disk tells neither letter case nor these forms apart
+    return plain(os.path.normpath(raw)) != plain(path)
 
 
 def check_path(field: str, raw: str, hidden: tuple[Path, ...]) -> Path:

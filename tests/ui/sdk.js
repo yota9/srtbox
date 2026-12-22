@@ -50,6 +50,7 @@ export const host = {
     if (m.endsWith('reveal')) return { ok: true }
     if (p.action === 'instructions') (p.draft ? D : LIVE).instructions = p.value.trim()
     if (window.down) throw new Error('Method not found')
+    if (m.endsWith('check') && p.files) return { closed: [], files: p.files.filter(x => !x.startsWith('/Users/me/src/weather-app')) }
     if (m.endsWith('check')) return { closed: p.paths.filter(x => !x.startsWith('/Users/me/src/weather-app')).map(raw => ({ raw, path: raw.replace(/\/$/, ''), secret: false })), home: '/Users/me', project: '/Users/me/src/weather-app', taint: false }
     if (p.draft && p.draft !== draftName) { D = fresh(); draftName = p.draft }
     const S = p.draft ? D : LIVE

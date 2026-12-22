@@ -72,6 +72,8 @@ test('manual: allow, deny with a reason, deny list', async () => {
 })
 test('every connection to a site is reported, in every mode, and nothing refused is', async () => {
   const seen = () => b.events.filter(e => e.event === 'connected').map(e => `${e.host}:${e.port}`)
+  // Answered at once: a question left open would be settled by the next mode, and its connection counted there.
+  b.onEvent = m => { if (m.event === 'ask') b.call('ask_reply', { ask_id: m.ask_id, allow: false }) }
   for (const [mode, x] of [['whitelist', { allow: ['github.com', '*.github.com'] }], ['manual', { allow: ['github.com'] }], ['all', {}], ['blacklist', { deny: ['pypi.org'] }]]) {
     await b.net(mode, x); b.events.length = 0
     ok(await b.curl('https://github.com')); ok(await b.curl('https://github.com')); await b.curl('https://pypi.org'); await b.curl(`http://127.0.0.1:${port}`, "--noproxy ''")
@@ -79,6 +81,7 @@ test('every connection to a site is reported, in every mode, and nothing refused
     await sleep(100)
     assert.deepEqual(seen(), ['github.com:443', 'github.com:443', ...(mode === 'all' ? ['pypi.org:443'] : []), ...(mode === 'whitelist' ? ['api.github.com:443'] : [])], mode)
   }
+  b.onEvent = null
   await b.net('off'); b.events.length = 0; blocked(await b.curl('https://github.com')); assert.deepEqual(seen(), [])
 })
 test('manual: pip retries raise one question per host', async () => {

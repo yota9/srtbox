@@ -396,6 +396,17 @@ human.
   node first on their PATH, as in your terminal. A node from Homebrew (`/opt/homebrew/bin`) needs nothing.
 - **The agent's own files.** When a write is refused (a folder opened for reading only, say), the refusal also tells
   the agent where its own scripts and notes go: the project if it may write there, otherwise the chat's own folder.
+- **A file you attach to a message** in Hermes Desktop opens to the chat for reading, that file alone; its folder stays
+  closed. It shows under *Folders*, where you can take it back. When the agent wants to change it, you are asked. Only the
+  attachment counts, not an `@file:` typed in the text. Files that look like keys, those Hermes itself does not give to a
+  model, and those reached through a symbolic link (a command could have made it) are not opened this way: you are asked
+  when the agent wants to read one.
+- **A single file opened for writing.** Hermes' file tools write a temporary file `.hermes-tmp.…` beside the target and rename it
+  over, so the chat may also write files of that name in the same folder. The rest of the folder stays closed.
+- **`@file:` in Hermes' own messages.** Hermes reads `@file:`, `@folder:`, `@url:` and git references itself, outside the
+  sandbox, also in the messages it writes when a background command ends or a subagent reports. So a command could print
+  a reference and get a closed file. The plugin takes references out of that text (`@` becomes `＠`), refuses background
+  commands that contain one, and if one still gets through, stops the message before the model sees it.
 - **`@file:` and `@folder:` in a chat without a project.** Hermes reads those paths from its own folder, the home
   folder, while the chat's tools start in the chat's folder. The plugin gives the agent the full paths.
 - **Opened files** lists the files that the chat opened with Hermes' file tools (up to 50). What commands read is not

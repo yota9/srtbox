@@ -78,6 +78,14 @@ test('search history: queries, the links each one found, clearing', async () => 
   assert.deepEqual(p.errors, [])
 })
 
+test('an attached file opens for reading, a file only named in the text does not', async () => {
+  const p = await pane()
+  const file = path => ({ kind: 'file', path, refText: `@file:${path}` })
+  const sent = await p.w.send('read @file:/Users/me/typed.txt', [file('/Users/me/Downloads/task.pdf'), file('/Users/me/src/weather-app/a.ts'), { kind: 'image', path: '/Users/me/i.png' }])
+  assert.equal(sent.attachments.length, 3, 'the message goes as it was')
+  assert.deepEqual(p.calls('attach').map(c => [c[1].path, c[1].mode, c[1].temp, c[1].exact]), [['/Users/me/Downloads/task.pdf', 'ro', undefined, true]])
+})
+
 test('right click on a folder: Finder, copy, mode', async () => {
   const p = await pane()
   const folder = [...p.w.document.querySelectorAll('div')].find(d => d.textContent === '~/src/weather-app')

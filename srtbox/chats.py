@@ -392,11 +392,15 @@ class Chats:
         self.update(chat, lambda d: d.__setitem__("taint", None))
 
     # --- grants ---
-    def attach(self, chat: str, raw: str, mode: str, hidden_roots: tuple[Path, ...], until: float | None = None, project: Path | None = None) -> dict:
-        """project: the chat's project folder. It is open anyway, so a lasting rule for it is only a choice of mode."""
+    def attach(self, chat: str, raw: str, mode: str, hidden_roots: tuple[Path, ...], until: float | None = None, project: Path | None = None,
+               exact: bool = False) -> dict:
+        """project: the chat's project folder. It is open anyway, so a lasting rule for it is only a choice of mode.
+        exact: *raw* is a real path checked a moment ago; refuse it if it leads elsewhere by now."""
         if mode not in ("ro", "rw"):
             raise PolicyError("mode must be ro or rw")
         path = check_path("attach", raw, hidden_roots)
+        if exact and str(path) != raw:
+            raise PolicyError(f"{raw} leads to {path} now")
         if not path.exists():
             raise PolicyError(f"{path} does not exist")
         if mode == "rw":

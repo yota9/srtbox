@@ -39,7 +39,7 @@ def register(ctx) -> None:
     ctx.register_hook("on_session_open", provider.chats.adopt)
     ctx.register_hook("on_session_delete", provider.on_session_delete)
     panel = Panel(provider, servers)
-    for name in ("get", "check", "change", "badges", "reveal"):
+    for name in ("get", "check", "change", "badges", "reveal", "pick"):
         ctx.register_rpc(f"policy.{name}", getattr(panel, name))
     # dispatch: closing the network must not wait for the running command to end.
     ctx.register_command("sandbox", SandboxCommand(provider.chats, provider.settings, provider.active, provider.find_env, servers, provider.hermes_ports, provider.ask_seconds),

@@ -57,10 +57,11 @@ function guardUnder(root, names) {
 /**
  * fs: {allowRead, allowWrite, denyRead, denyWrite, scratch, guard}. `scratch` is the chat's private temp dir: writable,
  * without protected names, so `git clone` works there. The home directory is always hidden except for what is granted.
+ * `locked`: folders and files open for reading only inside a writable folder; what allowWrite names inside them stays writable (locks).
  */
 export function buildFs(fs = {}) {
   if (!fs || typeof fs !== 'object' || Array.isArray(fs)) throw new Error('fs must be an object')
-  const unknown = Object.keys(fs).filter(k => !['allowRead', 'allowWrite', 'denyRead', 'denyWrite', 'scratch', 'guard'].includes(k))
+  const unknown = Object.keys(fs).filter(k => !['allowRead', 'allowWrite', 'denyRead', 'denyWrite', 'locked', 'scratch', 'guard'].includes(k))
   if (unknown.length) throw new Error(`fs: unknown field ${unknown.join(', ')}`)
   const [allowRead, allowWrite, denyRead, denyWrite, scratch] =
     ['allowRead', 'allowWrite', 'denyRead', 'denyWrite', 'scratch'].map(k => list(fs[k], k))
@@ -85,6 +86,36 @@ export function buildFs(fs = {}) {
     allowWrite: [...[...new Set([...allowWrite, ...scratch])].map(literal), ...beside],
     // srt opens this one to every command; chats must not share a folder.
     denyWrite: [literal('/private/tmp/claude'), ...folders.flatMap(protectedUnder), ...folders.flatMap(r => guardUnder(r, guard)),
-      ...denyWrite.map(literal)],
+      ...denyWrite.map(literal), ...splitLocks(fs).filter(l => !l.except.length).map(l => literal(l.path))],
   }
+}
+
+/** Each read-only path of `locked` with the writable ones inside it: [{path, except: [{path, file}]}]. */
+function splitLocks(fs) {
+  const writable = list(fs.allowWrite, 'allowWrite')
+  return list(fs.locked, 'locked').filter(p => !writable.includes(p))
+    .map(path => ({ path, except: writable.filter(w => within(w, path)).map(w => ({ path: w, file: isFile(w) })) }))
+}
+
+/**
+ * The nearest right wins: a folder open for writing, in it one for reading only, in that a file open for writing. For srt a deny
+ * always beats an allow, so such a read-only folder gets a deny of its own that leaves out what is writable inside it. It goes
+ * right after srt's allow, before srt's denies, which keep closing the protected names in there.
+ */
+export function lockFolders(wrapped, fs = {}) {
+  const locks = splitLocks(fs).filter(l => l.except.length)
+  if (!locks.length) return wrapped
+  const allow = [...wrapped.matchAll(/\n; File write\n\(allow file-write\*\n(?:  \([^\n]*\n)*?  (\(with message "[^"\n]*"\)\))\n(?=\(deny file-write\*\n)/g)]
+  if (allow.length !== 1) throw new Error('this srt release writes its file rules differently; the command was not run')
+  const [{ 0: found, 1: message }] = allow
+  const up = p => (dirname(p) === sep ? [] : [dirname(p), ...up(dirname(p))])
+  const regex = p => p.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+  const rules = locks.flatMap(({ path, except }) => [
+    '(deny file-write* file-write-unlink file-write-create', `  (require-all (subpath ${JSON.stringify(path)})`,
+    ...except.flatMap(e => [`    (require-not (subpath ${JSON.stringify(e.path)}))`,
+      ...(e.file ? [`    (require-not (regex ${JSON.stringify(`^${regex(dirname(e.path))}/\\.hermes-tmp\\.[^/]*$`)}))`] : [])]), '  )', `  ${message}`,
+    // Renaming a folder above would take the locked one out from under its rule.
+    '(deny file-write-unlink file-write-create', ...up(path).map(p => `  (literal ${JSON.stringify(p)})`), `  ${message}`])
+  const quoted = rules.join('\n').replaceAll("'", `'"'"'`) // the profile is one single-quoted word, quoted as srt does
+  return wrapped.replace(found, () => `${found}${quoted}\n`)
 }

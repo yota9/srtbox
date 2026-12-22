@@ -4,7 +4,7 @@ import { createServer } from 'node:net'
 import { dirname } from 'node:path'
 import { SandboxManager as srt } from '@anthropic-ai/sandbox-runtime'
 import { Asks, deny } from './asks.mjs'
-import { buildFs } from './fspolicy.mjs'
+import { buildFs, lockFolders } from './fspolicy.mjs'
 import { buildNet, judge } from './netpolicy.mjs'
 
 export const PROTOCOL = 1
@@ -96,7 +96,7 @@ export async function startBroker({ socketPath, idleMs = 30 * 60_000, askTimeout
       if (typeof command !== 'string' || !command) throw new Error('command must be a non-empty string')
       if (!SHELLS.includes(shell)) throw new Error(`shell must be one of ${SHELLS.join(', ')}`)
       const wrapped = await srt.wrapWithSandbox(command, shell, { filesystem: buildFs(fs) }, undefined, { commandId: cmd_id, commandText: command })
-      return { wrapped: hideOthers(openPorts(wrapped, local_ports, listen_ports)) }
+      return { wrapped: lockFolders(hideOthers(openPorts(wrapped, local_ports, listen_ports)), fs) }
     },
     set_net(req) {
       const next = buildNet(req)

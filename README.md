@@ -247,12 +247,16 @@ Changes apply on top of the settings and only to the current chat. Only the user
 | `wait on\|off` | Questions wait for an answer as long as it takes, or close after `ask_seconds` |
 | `stop` | Stop the chat's background processes |
 
-### Folders
+### Folders and files
 
 - **Project folder.** Hermes chooses it; the plugin sets the right: *Write* (the default) or *Read*. The project is
   fixed at the chat's first command, because the agent can change Hermes' working folder with `cd`.
-- **Chat folders:** any number, read or write.
-- **Folders of all chats** from the settings. Unticking one turns it off for this chat only.
+- **Folders and files of this chat:** any number, read or write. *Add…* opens a macOS window where you choose one or
+  several; they open for reading at once, and each row has *Write* and *All chats*. The pane asks first when keys usually live
+  there, when you chose a link, and when the chat could write there already.
+- **Rights inside one another:** the nearest one applies. In a folder open for writing you can open a subfolder for reading
+  only, and in that subfolder one file for writing again. Protected names (`.git/hooks`, `.zshrc`) stay closed everywhere.
+- **Folders and files of all chats** from the settings (*For all chats*). Unticking one turns it off for this chat only.
 - **Other folders of the same Hermes project** are closed; the pane offers to open them.
 - **A folder attached to a message** works at once if it is inside the project. For a folder outside it, Hermes asks
   when you send the message. Hermes inserts the contents of attached *files* into the message itself, outside the
@@ -260,8 +264,6 @@ Changes apply on top of the settings and only to the current chat. Only the user
 - **System folders** are visible read-only to every chat: `/Applications`, `/opt/homebrew`, `/usr/local` (a chat can
   turn these off) and macOS itself with its compilers.
 - **A chat without a project** works in its own folder, `~/.hermes/plugin-data/srtbox/chats/<chat id>/work`.
-
-A read-only folder inside a writable one stays read-only.
 
 ### Subagents and branches
 
@@ -396,11 +398,11 @@ human.
   node first on their PATH, as in your terminal. A node from Homebrew (`/opt/homebrew/bin`) needs nothing.
 - **The agent's own files.** When a write is refused (a folder opened for reading only, say), the refusal also tells
   the agent where its own scripts and notes go: the project if it may write there, otherwise the chat's own folder.
-- **A file you attach to a message** in Hermes Desktop opens to the chat for reading, that file alone; its folder stays
-  closed. It shows under *Folders*, where you can take it back. When the agent wants to change it, you are asked. Only the
-  attachment counts, not an `@file:` typed in the text. Files that look like keys, those Hermes itself does not give to a
-  model, and those reached through a symbolic link (a command could have made it) are not opened this way: you are asked
-  when the agent wants to read one.
+- **A file you attach to a message** in Hermes Desktop opens to the chat for reading, that file alone; its folder
+  stays closed. It shows under *Folders and files*, where you can take it back. When the agent wants to change it, you
+  are asked. Only the attachment counts, not an `@file:` typed in the text. Files that look like keys, those Hermes
+  itself does not give to a model, and those reached through a symbolic link (a command could have made it) are not
+  opened this way: you are asked when the agent wants to read one.
 - **A single file opened for writing.** Hermes' file tools write a temporary file `.hermes-tmp.…` beside the target and rename it
   over, so the chat may also write files of that name in the same folder. The rest of the folder stays closed.
 - **`@file:` in Hermes' own messages.** Hermes reads `@file:`, `@folder:`, `@url:` and git references itself, outside the

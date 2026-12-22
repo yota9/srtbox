@@ -48,6 +48,7 @@ export const host = {
   request: async (m, p) => {
     window.calls.push([m, p])
     if (m.endsWith('reveal')) return { ok: true }
+    if (m.endsWith('pick')) return { chosen: await window.chosen ?? [] }
     if (p.action === 'instructions') (p.draft ? D : LIVE).instructions = p.value.trim()
     if (window.down) throw new Error('Method not found')
     if (m.endsWith('check') && p.files) return { closed: [], files: p.files.filter(x => !x.startsWith('/Users/me/src/weather-app')) }

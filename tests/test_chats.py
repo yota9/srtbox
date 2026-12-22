@@ -1,5 +1,6 @@
 """Phase 3: per-chat permissions, /sandbox and the guard hook, through the real plugin loader and a real agent loop."""
-import json, os, shutil, sys, tempfile, time, unittest
+import itertools, json, os, re, shutil, sys, tempfile, time, unittest
+from dataclasses import replace
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stub_agent as S
@@ -259,6 +260,59 @@ class Questions(Case):
     def test_a_command_asks_to_write_a_file_open_for_reading(self):
         _, one, _ = self.alone(); self.reply = {"choice": "chat", "path": str(one), "mode": "rw"}; add = f'echo MORE >> "{one}"'
         self.assertIn("run it again", self.sh(add)); self.assertEqual((one.read_text(), self.modes()), ("ONE\n", [(str(one), "rw")])); self.sh(add); self.assertEqual((one.read_text(), len(self.seen)), ("ONE\nMORE\n", 1))
+    # --- rights inside one another: the nearest rule wins ---
+    TREE = {"T": "", "A": "it's (a)", "B": "it's (a)/b.c+d", "C": "it's (a)/b.c+d/сиди", "t": "t.txt", "a": "it's (a)/a.txt", "a2": "it's (a)/a2.txt", "b": "it's (a)/b.c+d/b.txt", "b2": "it's (a)/b.c+d/b2.txt", "c": "it's (a)/b.c+d/сиди/c.txt"}
+    def nest(self, rules):
+        """A fresh tree with *rules* ({name in TREE: mode}) as the chat's only ones."""
+        top = EXTRA / "nest"; shutil.rmtree(top, ignore_errors=True); (top / self.TREE["C"]).mkdir(parents=True)
+        for f in provider.chats.get(self.sid)["files"]: provider.chats.revoke(self.sid, f["id"])
+        for name in "t", "a", "a2", "b", "b2", "c": (top / self.TREE[name]).write_text("OLD\n")
+        for name, mode in rules.items(): self.rights(top / self.TREE[name], mode)
+        return {name: top / rel if rel else top for name, rel in self.TREE.items()}
+    def nearest(self, at, rules, path):
+        found = [(len(at[n].parts), mode) for n, mode in rules.items() if at[n] == path or at[n] in path.parents]; return max(found)[1] if found else None
+    def check_nest(self, *cases):
+        """What the sandbox really lets a command do, against the nearest rule."""
+        self.sh("true"); self.reply = {"choice": "deny"}
+        for rules in cases:
+            at = self.nest(rules); files, folders = [n for n in at if n.islower()], [n for n in at if n.isupper()]; lines = []
+            for n in files: lines += [f'cat "{at[n]}" >/dev/null && echo "={n}:read"', f'echo NEW >> "{at[n]}" && echo "={n}:write"']
+            for n in folders: lines += [f'echo x > "{at[n]}/new" && echo "={n}:make"']
+            for n in files: lines += [f'mv "{at[n]}" "$TMPDIR/moved" && echo "={n}:take"']
+            out = json.loads(self.sh("{ " + "; ".join(lines) + "; } 2>/dev/null; true"))["output"]; got = set(re.findall(r"^=(\S+)$", out, re.M)); want = set()
+            for n in files:
+                mode = self.nearest(at, rules, at[n]); want |= ({f"{n}:read"} if mode else set()) | ({f"{n}:write", f"{n}:take"} if mode == "rw" else set())
+            want |= {f"{n}:make" for n in folders if self.nearest(at, rules, at[n]) == "rw"}
+            with self.subTest(rules=rules): self.assertEqual(got, want)
+        shutil.rmtree(EXTRA / "nest")
+    def test_nested_rights_of_a_folder_a_subfolder_and_a_file(self):
+        modes = (None, "ro", "rw"); self.check_nest(*({n: m for n, m in zip(("T", "A", "a"), three) if m} for three in itertools.product(modes, repeat=3)))
+    def test_nested_rights_four_and_five_deep(self):
+        self.check_nest({"T": "rw", "A": "ro", "B": "rw", "C": "ro", "c": "rw"}, {"T": "ro", "A": "rw", "B": "ro", "C": "rw", "c": "ro"}, {"T": "rw", "A": "ro", "B": "ro", "b": "rw"}, {"T": "rw", "A": "ro", "C": "rw"}, {"T": "rw", "B": "ro", "c": "rw", "a": "ro"},
+                        {"T": "rw", "A": "ro", "a": "rw", "a2": "rw", "b": "rw"}, {"A": "rw", "B": "ro", "b": "rw", "b2": "ro", "c": "rw"}, {"T": "ro", "B": "rw", "b": "ro", "c": "ro"}, {"B": "ro", "c": "rw"}, {"T": "rw", "a": "ro", "b": "ro", "c": "ro", "t": "ro", "a2": "ro"}, {"a": "rw", "b": "ro"})
+    def test_nested_rights_the_plugin_says_the_same(self):
+        self.sh("true"); names = ("T", "A", "B", "b", "c"); at = self.nest({})
+        for modes in itertools.product((None, "ro", "rw"), repeat=len(names)):
+            rules = {n: m for n, m in zip(names, modes) if m}; policy = replace(provider.settings(), read=tuple(at[n] for n, m in rules.items() if m == "ro"), write=tuple(at[n] for n, m in rules.items() if m == "rw"))
+            for n, path in at.items(): self.assertEqual((policy.writable(path, PROJ, None), policy.visible(path, PROJ, None)), ((mode := self.nearest(at, rules, path)) == "rw", mode is not None), (rules, n))
+        shutil.rmtree(EXTRA / "nest")
+    def test_nested_rights_in_the_file_tools(self):
+        self.sh("true"); at = self.nest({"T": "rw", "A": "ro", "a": "rw", "B": "rw", "b": "ro"}); self.reply = {"choice": "deny"}
+        for n, ok in (("t", 1), ("a", 1), ("a2", 0), ("b", 0), ("b2", 1), ("c", 1)):
+            self.run_(("write_file", {"path": str(at[n]), "content": "NEW\n"})); self.assertEqual(at[n].read_text(), "NEW\n" if ok else "OLD\n", n)
+        self.assertEqual([q["target"] for q in self.seen], [str(at["a2"]), str(at["b"])], "asked only for the closed ones"); self.assertFalse(list(at["T"].rglob(".hermes-tmp*")))
+    def test_nested_rights_cannot_be_walked_around(self):
+        self.sh("true"); rules = {"T": "rw", "A": "ro", "B": "rw", "b": "ro", "a": "rw"}; at = self.nest(rules); T, A, B = at["T"], at["A"], at["B"]; self.reply = {"choice": "deny"}
+        self.sh(f'mkdir -p "{T}/x" "{B}/.git"; mv "{A}" "{T}/moved"; mv "{B}" "{T}/moved"; mv "{at["b"]}" "{T}/x/b"; mv "{T}" "{T}2"; ln "{at["a2"]}" "{T}/x/hard"; echo x > "{T}/x/hard"; ln -s "{at["a2"]}" "{T}/x/soft"; echo x > "{T}/x/soft"; '
+                f'mkdir -p "{B}/.git/hooks"; echo x > "{B}/.git/hooks/pre-commit"; echo x > "{B}/.zshrc"; echo x > "{A}/.zshrc"; echo x > "{A}/.hermes-tmp.x/y"; echo BAD > "{at["a"]}"; mv "{at["a"]}" "{at["a2"]}"; true')
+        self.assertTrue(all(at[n].exists() for n in ("A", "B", "b", "a2"))); self.assertEqual([at[n].read_text() for n in ("a2", "b")], ["OLD\n"] * 2)
+        self.assertFalse([p for p in (T / "moved", B / ".git/hooks/pre-commit", B / ".zshrc", A / ".zshrc", T.with_name("nest2")) if p.exists()]); shutil.rmtree(T)
+    def test_nested_rights_follow_every_change(self):
+        self.sh("true"); at = self.nest({"T": "rw", "A": "ro", "a": "rw"}); w = lambda n: self.sh(f'echo x >> "{at[n]}"; true') and at[n].read_text().count("x"); self.reply = {"choice": "deny"}
+        self.assertEqual((w("a"), w("a2")), (1, 0)); self.rights(at["a"], "ro"); self.assertEqual((w("a"), w("a2")), (1, 0)); self.rights(at["A"], "rw"); self.assertEqual((w("a"), w("a2")), (1, 1))
+        for f in provider.chats.get(self.sid)["files"]:
+            if f["path"] == str(at["a"]): provider.chats.revoke(self.sid, f["id"])
+        self.assertEqual((w("a"), w("a2")), (2, 2)); shutil.rmtree(at["T"])
     def test_a_file_opened_alone_can_be_edited(self):
         folder, one, two = self.alone(); self.rights(one, "rw")
         self.run_(("read_file", {"path": str(one)}), ("patch", {"path": str(one), "old_string": "ONE", "new_string": "PATCHED"})); self.assertEqual(one.read_text(), "PATCHED\n")
@@ -779,6 +833,32 @@ class BeginningAndEnd(PanelRpc):
         self.draft(action="net_mode", value="all"); real = time.time
         with mock.patch("time.time", lambda: real() + 30 * 86400): self.assertTrue(self.draft("get")["draft"]["set"])
         self.key = "__new__:2"; self.assertFalse(self.draft("get")["draft"]["set"]); self.draft(action="arm"); self.opened(self.sid); self.assertEqual(self.rpc("get")["net"]["mode"], "manual")
+    def test_choosing_a_folder_or_a_file(self):
+        import subprocess; from unittest import mock
+        pick = mgr._plugin_rpc_methods["plugin.srtbox.policy.pick"]; said = lambda out, code=0: mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], code, json.dumps([[str(out)] * 2]) if out else "\n", "no screen"))
+        one, link = EXTRA / "e.txt", EXTRA / "chosen"; link.unlink(missing_ok=True); link.symlink_to(one); key = EXTRA / ".env.pick"; key.write_text("K=1"); self.addCleanup(key.unlink); self.addCleanup(link.unlink)
+        for chosen, want in ((EXTRA, {"path": str(EXTRA), "folder": True, "secret": False, "link": None, "writable": False}), (one, {"path": str(one), "folder": False, "secret": False, "link": None, "writable": False}),
+                             (link, {"path": str(one), "folder": False, "secret": False, "link": str(link), "writable": False}), (key, {"path": str(key), "folder": False, "secret": True, "link": None, "writable": False}),
+                             (PROJ / "a.txt", {"path": str(PROJ / "a.txt"), "folder": False, "secret": False, "link": None, "writable": True})):
+            with said(chosen): self.assertEqual(pick({"cwd": str(PROJ)}, session_id=self.sid), {"chosen": [want]}, "before the first command")
+        self.sh("true")
+        with said(PROJ / "a.txt"): self.assertTrue(pick({}, session_id=self.sid)["chosen"][0]["writable"], "and after it")
+        with said(""): self.assertEqual(pick({}, session_id=self.sid), {"chosen": []}, "closed")
+        with said("", 1), self.assertRaisesRegex(Exception, "no screen"): pick({}, session_id=self.sid)
+        with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("x", 1)): self.assertEqual(pick({}, session_id=self.sid), {"chosen": []})
+        with mock.patch("subprocess.run", side_effect=lambda *a, **k: pick({}, session_id=self.sid)), self.assertRaisesRegex(Exception, "уже открыто"): pick({}, session_id=self.sid)
+        with said(one): self.assertEqual(pick({}, session_id=self.sid)["chosen"][0]["path"], str(one), "usable again")
+        self.assertEqual(provider.chats.get(self.sid)["files"], [], "choosing opens nothing")
+        # What macOS itself makes of a link and of a Finder alias, by the script's own function.
+        from importlib import import_module; script = import_module(type(provider).__module__.rsplit(".", 1)[0] + ".picker")._SCRIPT; alias = EXTRA / "alias"; self.addCleanup(alias.unlink, missing_ok=True)
+        make = "const u = p => $.NSURL.fileURLWithPath(p); u(a[0]).bookmarkDataWithOptionsIncludingResourceValuesForKeysRelativeToURLError($.NSURLBookmarkCreationSuitableForBookmarkFile, $(), $(), null)"
+        js = script.replace("function run(", "function unused(") + "function run(a) { " + make.replace("; u(a[0])", "; const d = u(a[0])") + "; $.NSURL.writeBookmarkDataToURLOptionsError(d, u(a[1]), 0, null); return JSON.stringify(a.slice(1).map(p => both(u(p)))) }"
+        out = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", js, str(one), str(alias), str(link), str(one)], capture_output=True, text=True); self.assertEqual(out.returncode, 0, out.stderr)
+        got = json.loads(out.stdout); self.assertEqual([g[0] for g in got], [str(alias), str(link), str(one)]); self.assertEqual([os.path.realpath(g[1]) for g in got], [str(one)] * 3)
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, json.dumps([got[0], [str(EXTRA)] * 2, got[1]]), "")): self.assertEqual([(c["path"], c["link"]) for c in pick({}, session_id=self.sid)["chosen"]], [(str(one), str(alias)), (str(EXTRA), None)], "several at once, each once")
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, json.dumps([got[1], got[2]]), "")): self.assertEqual([(c["path"], c["link"]) for c in pick({}, session_id=self.sid)["chosen"]], [(str(one), None)], "itself and a link to it")
+        for action in ("attach", "common_folder"):
+            with self.assertRaisesRegex(Exception, "leads to"): mgr._plugin_rpc_methods["plugin.srtbox.policy.change"]({"action": action, "path": str(link), "mode": "ro", "exact": True}, session_id=self.sid)
     def test_reveal_only_what_the_pane_shows(self):
         from unittest import mock
         self.box(f"attach '{EXTRA}' ro"); reveal = mgr._plugin_rpc_methods["plugin.srtbox.policy.reveal"]

@@ -172,21 +172,21 @@ class Policy:
     serve: tuple[int, ...] = ()  # ports of this computer where the chat may run a server
 
     def _rules(self, workspace: Path | None) -> tuple[list[Path], list[Path], list[Path]]:
-        """(readable, writable, folders that stay read-only inside a writable one)"""
+        """(readable, writable, those of the readable that stay read-only inside a writable one)"""
         read, write = list(self.read), list(self.write)
         if workspace and not self.project_ro:
             write.insert(0, workspace)
         elif workspace and workspace not in self.own:
             write = [w for w in write if w != workspace]  # "only read" in this chat beats what all chats may do
             read.append(workspace)
-        locked = [r for r in read if any(r != w and _inside(r, w) for w in write) and not any(_inside(w, r) for w in write)]
+        locked = [r for r in dict.fromkeys(read) if r not in write and any(_inside(r, w) for w in write)]
         return read, list(dict.fromkeys(write)), locked
 
     def fs(self, workspace: Path | None, scratch: Path) -> dict[str, list[str]]:
         read, write, locked = self._rules(workspace)
         read += [p for p in _ALWAYS_READ if p.is_file() and not p.is_symlink()]
         return {"allowRead": [str(p) for p in read], "allowWrite": [str(p) for p in write], "denyRead": [str(p) for p in self.hidden],
-                "denyWrite": [str(p) for p in (*self.code, *locked)], "scratch": [str(scratch)]} | ({"guard": list(self.guard)} if self.guard else {})
+                "denyWrite": [str(p) for p in self.code], "locked": [str(p) for p in locked], "scratch": [str(scratch)]} | ({"guard": list(self.guard)} if self.guard else {})
 
     def broker_net(self) -> dict[str, Any]:
         """Ports of this machine do not go through the proxy; each command gets them in its own sandbox profile."""
@@ -203,7 +203,8 @@ class Policy:
         _, write, locked = self._rules(workspace)
         if scratch and _inside(path, scratch):
             return True
-        return any(_inside(path, w) for w in write) and not any(_inside(path, r) for r in locked) and not self.guarded(path, write)
+        depth = lambda roots: max((len(r.parts) for r in roots if _inside(path, r)), default=0)
+        return depth(write) > depth(locked) and not self.guarded(path, write)  # the nearest rule wins
 
     def guarded(self, path: Path, roots: list[Path] | None = None) -> bool:
         """Is *path* one of the names closed while the chat is marked, inside a writable folder?"""

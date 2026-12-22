@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { homedir, networkInterfaces } from 'node:os'
 import { test } from 'node:test'
 import { Asks } from '../src/asks.mjs'
-import { buildFs } from '../src/fspolicy.mjs'
+import { buildFs, lockFolders } from '../src/fspolicy.mjs'
 import { buildNet, classifyHost, matchesPattern } from '../src/netpolicy.mjs'
 
 test('every spelling of this machine is local', () => {
@@ -62,6 +62,20 @@ test('a file granted alone: the temporary file Hermes writes beside it, and only
   assert.ok(!JSON.stringify(buildFs({ allowWrite: ['/private/etc/hosts'], guard: ['AGENTS.md'] }).denyWrite).includes('hosts'), 'the file can be replaced')
   assert.deepEqual(has(buildFs({ allowRead: ['/private/etc/hosts'] })), [false, false])
   assert.ok(!JSON.stringify(buildFs({ allowWrite: ['/opt/homebrew', '/private/tmp/none.txt'] })).includes('hermes-tmp'), 'a folder needs none')
+})
+
+test('a read-only folder keeps its lock around what is writable inside it', () => {
+  const [top, sub, file] = ['/private/etc', "/private/etc/it's", '/private/etc/hosts'], message = '(with message "TAG")'
+  const profile = `x '(version 1)\n; File write\n(allow file-write*\n  (subpath "/private/etc")\n  ${message})\n(deny file-write*\n  (literal "/z")\n  ${message})' /bin/bash -c 'y'`
+  assert.equal(lockFolders(profile, { allowWrite: [top], locked: [sub] }), profile, 'nothing writable inside: srt closes it')
+  assert.ok(buildFs({ allowWrite: [top], locked: [sub] }).denyWrite.some(d => d.path === sub && d.literal))
+  const fs = { allowWrite: ['/private', file, `${sub}/w`], locked: [top, sub] }
+  assert.ok(!buildFs(fs).denyWrite.some(d => [top, sub].includes(d.path)), 'srt would close what is inside as well')
+  const out = lockFolders(profile, fs)
+  assert.ok(out.includes('(require-all (subpath "/private/etc")\n    (require-not (subpath "/private/etc/hosts"))\n    (require-not (regex "^/private/etc/\\\\.hermes-tmp\\\\.[^/]*$"))'), out)
+  assert.ok(out.includes(`(require-all (subpath "/private/etc/it'"'"'s")`))
+  assert.ok(out.indexOf('(allow file-write*') < out.indexOf('(require-all') && out.lastIndexOf('(require-all') < out.indexOf('(literal "/z")'), 'after what srt allows, before what it denies')
+  for (const other of [profile.replace('; File write', '; Write'), profile.replace('(deny file-write*', '(deny x'), '']) assert.throws(() => lockFolders(other, fs), /differently/)
 })
 
 test('guarded names: closed under every writable folder, nothing that leads out', () => {

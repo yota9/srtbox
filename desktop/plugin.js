@@ -39,8 +39,8 @@ const NET = () => [
   ['all', T('Все сайты', 'All sites'), T('Порты этого компьютера и устройства домашней сети открываются отдельно', 'Ports of this computer and home network devices are opened separately')]
 ]
 
-const call = (name, sessionId, params = {}) =>
-  host.request(`plugin.srtbox.policy.${name}`, { ...params, ...(sessionId ? { session_id: sessionId } : {}) })
+const call = (name, sessionId, params = {}, ...timeout) =>
+  host.request(`plugin.srtbox.policy.${name}`, { ...params, ...(sessionId ? { session_id: sessionId } : {}) }, ...timeout)
 
 // The chat the user has not started yet. Its rights are kept under the name Hermes itself gives to the chat being
 // prepared: "New chat" changes that name, a restart or a look at another chat does not. The SDK does not offer it.
@@ -453,7 +453,8 @@ function Folder({ path, note, mode, onMode, on, onToggle, locked, children, link
       onMode && jsx(SegmentedControl, { options: MODE(), value: mode, onChange: next => next !== mode && onMode(next), sizing: 'content' }), children)) })
 }
 
-const GONE = () => T('Недоступна: папка исчезла или изменилась', 'Unavailable: the folder is gone or changed')
+const CAREFUL = () => T('Осторожно: здесь обычно хранятся ключи и пароли.', 'Careful: keys and passwords usually live here.')
+const GONE = () => T('Недоступно: исчезло или изменилось', 'Unavailable: gone or changed')
 const modeName = mode => (mode === 'rw' ? T('чтение и запись', 'read and write') : T('только чтение', 'read only'))
 const SYSTEM_NOTES = () => ({
   '/Applications': T('Установленные программы', 'Installed applications'),
@@ -461,38 +462,34 @@ const SYSTEM_NOTES = () => ({
   '/usr/local': T('Программы, установленные вручную', 'Programs installed by hand')
 })
 
-function Files({ data, change, ctx, reveal }) {
+function Files({ data, change, choose, reveal }) {
   const { files, project, common, draft, home, siblings } = data
-  const [picked, setPicked] = useState(null)
-  const [mode, setMode] = useState('ro')
-  const [scope, setScope] = useState('chat')
+  const [asking, setAsking] = useState([]) // chosen, but to be confirmed first, one by one
+  const [choosing, setChoosing] = useState(false)
   const [open, setOpen] = useState(false)
   const [seenFiles, setFiles] = useState(false)
   const [show, setShow] = useState('all')
   const short = path => (path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path)
-  const pick = async () => {
-    const got = await ctx.files.requestFolder()
-    if (!got.ok || !got.folder) {
-      if (got.message && got.error !== 'cancelled') host.notify({ kind: 'warning', message: got.message })
-      return
-    }
-    setPicked(got.folder.path)
-    setMode('ro')
-    setScope('chat')
-    // The picker also lets THIS PLUGIN read the folder; only the path is needed.
-    void ctx.files.release(got.folder.id)
-  }
-  const add = async () => {
-    const params = scope === 'all' ? { action: 'common_folder', path: picked, mode } : { action: 'attach', path: picked, mode }
-    if (await change(params)) setPicked(null)
-  }
   const current = project?.path ?? draft?.project
+  const add = path => change({ action: 'attach', path, mode: 'ro', exact: true })
+  const pick = async () => {
+    setChoosing(true)
+    const chosen = (await choose())?.chosen ?? []
+    setChoosing(false)
+    const listed = chosen.filter(c => c.path === current || files.some(f => f.path === c.path)), fresh = chosen.filter(c => !listed.includes(c))
+    if (listed.length) host.notify({ kind: 'info', message: `${T('Уже в списке', 'Already in the list')}: ${listed.map(c => short(c.path)).join(', ')}` })
+    const risky = c => c.secret || c.link || c.writable
+    setAsking(fresh.filter(risky))
+    for (const c of fresh.filter(c => !risky(c))) await add(c.path)
+  }
+  const picked = asking[0]
+  const next = () => setAsking(asking.slice(1))
   const shared = common.files.filter(f => f.on || f.own).length
   const without = (project || draft) && !current
   const toggle = path => on => change({ action: 'common_here', path, on })
   const own = path => small(T('Только этому чату', 'This chat only'), () => change({ action: 'demote', path }), 'text', T(`Оставить ${path} только этому чату`, `Keep ${path} for this chat only`))
   return jsxs(Section, {
-    title: T('Папки', 'Folders'), hint: T('Из ваших файлов командам видны только эти папки и папки всех чатов. Если агенту понадобится другая папка, Hermes спросит.', 'Of your files, commands see only these folders and the folders of all chats. If the agent needs another folder, Hermes asks.'),
+    title: T('Папки и файлы', 'Folders and files'), hint: T('Из ваших файлов командам видно только то, что открыто здесь и всем чатам. Если агенту понадобится что-то ещё, Hermes спросит. Файл, приложенный к сообщению, открывается сам, только для чтения.', 'Of your files, commands see only what is open here and to all chats. If the agent needs anything else, Hermes asks. A file attached to a message opens by itself, for reading only.'),
     children: [
       without
         ? jsx(Folder, { path: T('Без папки проекта', 'No project folder') })
@@ -502,15 +499,16 @@ function Files({ data, change, ctx, reveal }) {
         note: !f.usable ? GONE() : f.until ? `${T('Открыта', 'Open')} ${till(f.until)}` : f.common ? T(`Только этому чату. Для всех чатов: ${modeName(f.common)}`, `This chat only. For all chats: ${modeName(f.common)}`) : T('Только этому чату', 'This chat only'),
         children: [f.usable && !f.until && small(T('Всем чатам', 'All chats'), () => change({ action: 'promote', id: f.id }), 'text', T(`Открыть ${f.path} всем чатам`, `Open ${f.path} to all chats`)), small(T('Убрать', 'Remove'), () => change({ action: 'revoke', id: f.id }), 'text', `${T('Убрать', 'Remove')} ${f.path}`)]
       }, `own:${f.path}`)),
-      ...siblings.map(path => jsx(Row, { title: short(path), note: T('Есть в этом проекте Hermes, но закрыта', 'In this Hermes project, but closed'), children: small(T('Открыть…', 'Open…'), () => { setPicked(path); setMode('rw'); setScope('chat') }, 'secondary', `${T('Открыть', 'Open')} ${path}`) }, path)),
+      ...siblings.map(path => jsx(Row, { title: short(path), note: T('Есть в этом проекте Hermes, но закрыта', 'In this Hermes project, but closed'), children: small(T('Открыть', 'Open'), () => change({ action: 'attach', path, mode: 'ro' }), 'secondary', `${T('Открыть', 'Open')} ${path}`) }, path)),
       picked
         ? div('flex flex-col gap-1.5 rounded bg-(--ui-bg-tertiary) p-2',
-            jsx('div', { className: 'text-xs break-all', children: short(picked) }),
-            jsx(SegmentedControl, { options: MODE(), value: mode, onChange: setMode, sizing: 'content' }),
-            jsx(SegmentedControl, { options: SCOPE(), value: scope, onChange: setScope, sizing: 'content' }),
-            scope === 'all' && div(muted, T('Папка откроется всем чатам Hermes, новым и старым.', 'The folder opens to every Hermes chat, new and old.')),
-            div('flex flex-wrap gap-1.5', small(T('Открыть', 'Open'), add, 'default'), small(T('Отмена', 'Cancel'), () => setPicked(null), 'text')))
-        : div('flex flex-wrap gap-1.5', small(T('Добавить папку…', 'Add folder…'), pick), small(`${T('Папки всех чатов', 'Folders of all chats')} (${shared < common.files.length ? `${shared} ${T('из', 'of')} ` : ''}${common.files.length})`, () => setOpen(true)),
+            jsx('div', { className: 'text-xs break-all', children: short(picked.path) }),
+            div(muted, picked.folder ? T('вся папка', 'the whole folder') : T('только этот файл', 'this file only')),
+            picked.secret && jsx('div', { className: 'text-xs font-medium', children: CAREFUL() }),
+            picked.link && jsx('div', { className: 'text-xs font-medium', children: T(`Вы выбрали ссылку ${short(picked.link)}. Она ведёт сюда.`, `You chose the link ${short(picked.link)}. It leads here.`) }),
+            picked.writable && jsx('div', { className: 'text-xs font-medium', children: T('Сейчас чат может сюда писать. С новым правилом сможет только читать.', 'The chat can write here now. With the new rule it can only read.') }),
+            div('flex flex-wrap gap-1.5', small(T('Открыть на чтение', 'Open for reading'), async () => (await add(picked.path)) && next(), 'default'), small(T('Отмена', 'Cancel'), next, 'text'), asking.length > 1 && div(muted, `${T('Ещё', 'More')}: ${asking.length - 1}`)))
+        : div('flex flex-wrap gap-1.5', small(T('Добавить…', 'Add…'), () => !choosing && pick()), small(`${T('Для всех чатов', 'For all chats')} (${shared < common.files.length ? `${shared} ${T('из', 'of')} ` : ''}${common.files.length})`, () => setOpen(true)),
             data.opened && small(`${T('Открытые файлы', 'Opened files')}: ${data.opened.length}`, () => setFiles(true))),
       data.opened && jsx(Window, {
         open: seenFiles, onClose: () => setFiles(false), title: T('Файлы, которые открывал этот чат', 'Files this chat opened'),
@@ -524,7 +522,7 @@ function Files({ data, change, ctx, reveal }) {
           data.opened.length > 0 && jsx('div', { children: small(T('Очистить список', 'Clear the list'), () => change({ action: 'clear_opened' }), 'text') }))
       }),
       jsxs(Window, {
-        open, onClose: () => setOpen(false), title: T('Папки всех чатов', 'Folders of all chats'),
+        open, onClose: () => setOpen(false), title: T('Папки и файлы, открытые всем чатам', 'Folders and files open to all chats'),
         hint: T('Галочка действует только в этом чате: снимите её, и правило здесь отключится, а в других чатах останется.', 'The checkbox applies to this chat only: clear it and the rule is off here but stays in other chats.'),
         children: [
           ...common.files.map(f => jsx(Folder, {
@@ -532,7 +530,7 @@ function Files({ data, change, ctx, reveal }) {
             note: !f.usable ? GONE() : f.own ? T('В этом чате для неё своё правило, действует оно', 'This chat has its own rule for it, and that one applies') : null,
             children: [own(f.path), small(T('Убрать у всех', 'Remove for all'), () => change({ action: 'common_folder', path: f.path, mode: 'none' }), 'text', T(`Убрать ${f.path} у всех чатов`, `Remove ${f.path} from all chats`))]
           }, f.path)),
-          !common.files.length && div(muted, T('Своих папок здесь пока нет. Добавить: «Добавить папку…» в панели, затем «Все чаты».', 'No folders of your own here yet. To add one: “Add folder…” in the pane, then “All chats”.')),
+          !common.files.length && div(muted, T('Своих папок и файлов здесь пока нет. Добавить: «Добавить…» в панели, затем «Все чаты».', 'No folders or files of your own here yet. To add one: “Add…” in the pane, then “All chats”.')),
           jsx('h3', { className: 'pt-2 text-sm font-medium', children: T('Стандартные, только чтение', 'Standard, read only') }),
           ...common.system.map(f => jsx(Folder, { path: f.path, real: f.path, reveal, on: f.on, onToggle: toggle(f.path), note: SYSTEM_NOTES()[f.path] }, f.path)),
           jsx(Folder, { path: common.macos.join(', '), on: true, locked: true, note: T('Сама macOS и компиляторы Apple. Отключить нельзя: без них команды и git не работают', 'macOS itself and Apple’s compilers. Cannot be turned off: commands and git need them') })
@@ -658,7 +656,7 @@ function Question({ question: q, more }) {
       ] }, o.path)),
       jsx(SegmentedControl, { options: MODE(), value: mode, onChange: setMode, sizing: 'content' })),
     div('flex flex-col gap-1',
-      q.secret && jsx('div', { className: 'text-xs font-medium', children: T('Осторожно: здесь обычно хранятся ключи и пароли.', 'Careful: keys and passwords usually live here.') }),
+      q.secret && jsx('div', { className: 'text-xs font-medium', children: CAREFUL() }),
       q.taint && jsx('div', { className: 'text-xs font-medium', children: T('Чат читал веб-страницы: просьба может исходить от них, а не от вас.', 'The chat read web pages: the request may come from them, not from you.') }),
       q.detail && div(`${muted} break-all`, `${T('Адрес', 'Address')}: ${q.detail}`),
       q.project && div(`${muted} break-all`, `${q.elsewhere ? T('Другой чат, проект', 'Another chat, project') : T('Проект чата', 'Chat project')}: ${short(q.project)}`),
@@ -678,7 +676,7 @@ function Questions({ place }) {
   return hosts[0] === place && list.length ? jsx(Question, { question: list[0], more: list.length - 1 }, list[0].id) : null
 }
 
-function Panel({ ctx }) {
+function Panel() {
   useLang()
   const sessionId = useValue(host.state.focusedSessionId)
   const storedId = useValue(host.state.focusedStoredSessionId)
@@ -710,6 +708,14 @@ function Panel({ ctx }) {
     } catch (e) {
       host.notify({ kind: 'error', title: T('Права не изменены', 'Rights not changed'), message: reason(e) })
       return null
+    }
+  }
+  // The window belongs to the backend, which waits for the user up to ten minutes (srtbox/picker.py).
+  const choose = async () => {
+    try {
+      return await call('pick', sessionId, where, 620_000)
+    } catch (e) {
+      host.notify({ kind: 'error', title: T('Окно выбора не открылось', 'The window did not open'), message: reason(e) })
     }
   }
   const reveal = async path => {
@@ -754,7 +760,7 @@ function Panel({ ctx }) {
     data.mcp?.length > 0 && jsx(McpServers, { servers: data.mcp, change }),
     data.net && jsx(Network, { net: data.net, serve: data.serve ?? [], common: data.common, trusted: data.trusted, visits: data.visits, change }),
     data.net && data.search && jsx(Search, { state: data.search, net: data.net, searches: data.searches, change }),
-    data.files && jsx(Files, { data, change, ctx, reveal }),
+    data.files && jsx(Files, { data, change, choose, reveal }, `files:${sessionId ?? storedId ?? name}`),
     data.net && jsx(Denials, { denials: data.denials, net: data.net, change }),
     !draft && jsx(Jobs, { jobs: data.jobs ?? [], commands: data.commands, change, reload: () => queryClient.invalidateQueries({ queryKey }) }))
 }
@@ -815,7 +821,7 @@ export default {
     ctx.i18n?.register?.({ en: { lang: 'en' }, ru: { lang: 'ru' } })
     const t = ctx.i18n?.t
     if (typeof t === 'function' && (t('lang') === 'ru' || t('lang') === 'en')) LANG = HERMES = t('lang')
-    ctx.register({ id: 'policy', area: 'panes', title: T('Права', 'Rights'), data: { placement: 'right', width: '320px', uncloseable: true /* Hermes switches a plugin off with its only pane */ }, render: () => jsx(Panel, { ctx }) })
+    ctx.register({ id: 'policy', area: 'panes', title: T('Права', 'Rights'), data: { placement: 'right', width: '320px', uncloseable: true /* Hermes switches a plugin off with its only pane */ }, render: () => jsx(Panel, {}) })
     ctx.register({ id: 'marks', area: SESSION_ROW_AREAS.trailing, data: { render: ({ sessionId }) => jsx(Badge, { sessionId, see: badges.see }) } })
     ctx.register({ id: 'new-chat', area: COMPOSER_AREAS.middleware, data: { handler: beforeSend } })
     // The status bar can be hidden by the user and the composer is absent on some pages, so either may carry the window.

@@ -38,7 +38,7 @@ test('the pane shows its sections, in Russian and English, without errors', asyn
   for (const t of ['Этот чат', 'Инструкции чата ✓', 'Терминал', 'Вне песочницы', 'MCP-серверы', 'Сеть', 'Папки', 'Процессы чата']) assert.ok(ru.text().includes(t), t)
   assert.deepEqual(ru.errors, [])
   const en = await pane('?lang=en')
-  for (const t of ['This chat', 'Chat instructions ✓', 'Terminal', 'Folders']) assert.ok(en.text().includes(t), t)
+  for (const t of ['This chat', 'Chat instructions ✓', 'Terminal', 'Folders and files', 'Add…', 'For all chats (1)']) assert.ok(en.text().includes(t), t)
   assert.deepEqual(en.errors, [])
 })
 
@@ -84,6 +84,55 @@ test('an attached file opens for reading, a file only named in the text does not
   const sent = await p.w.send('read @file:/Users/me/typed.txt', [file('/Users/me/Downloads/task.pdf'), file('/Users/me/src/weather-app/a.ts'), { kind: 'image', path: '/Users/me/i.png' }])
   assert.equal(sent.attachments.length, 3, 'the message goes as it was')
   assert.deepEqual(p.calls('attach').map(c => [c[1].path, c[1].mode, c[1].temp, c[1].exact]), [['/Users/me/Downloads/task.pdf', 'ro', undefined, true]])
+})
+
+test('a folder or a file is chosen: opens at once for reading, asks first where that could hurt', async () => {
+  const p = await pane()
+  const attached = () => p.calls('attach').map(c => [c[1].path, c[1].mode, c[1].exact, c[1].session_id])
+  const one = (path, more = {}) => ({ path, folder: false, secret: false, link: null, writable: false, ...more })
+  const choose = async (path, more = {}) => { p.w.chosen = path && [one(path, more)]; await p.click('Добавить…') }
+  await choose(null)
+  assert.deepEqual(attached(), [], 'the window was closed')
+  await choose('/Users/me/Documents/notes.txt')
+  await p.until('~/Documents/notes.txt')
+  assert.deepEqual(attached(), [['/Users/me/Documents/notes.txt', 'ro', true, 'local-1']])
+  await choose('/Users/me/Documents/notes.txt')
+  await choose('/Users/me/src/weather-app', { folder: true, writable: true })
+  assert.equal(attached().length, 1, 'already in the list: its rights stay')
+  for (const [more, text] of [[{ secret: true }, 'ключи и пароли'], [{ link: '/Users/me/src/weather-app/report.txt' }, 'Вы выбрали ссылку ~/src/weather-app/report.txt'], [{ writable: true }, 'сможет только читать']]) {
+    await choose('/Users/me/x/one', more)
+    await p.until(text)
+    await p.click('Отмена')
+    assert.equal(attached().length, 1, text)
+  }
+  await choose('/Users/me/x/one', { secret: true })
+  await p.click('Открыть на чтение')
+  assert.equal(attached().length, 2)
+  p.w.chosen = [one('/Users/me/m/1.txt'), one('/Users/me/m/.env', { secret: true }), one('/Users/me/m/2', { folder: true }), one('/Users/me/Documents/notes.txt'), one('/Users/me/m/w', { writable: true })]
+  await p.click('Добавить…')
+  await p.until('Ещё: 1')
+  await p.until('~/m/2')
+  assert.deepEqual(attached().slice(2).map(a => a[0]), ['/Users/me/m/1.txt', '/Users/me/m/2'], 'the plain ones at once')
+  await p.click('Отмена')
+  await p.until('сможет только читать')
+  assert.ok(!p.text().includes('Ещё: '))
+  await p.click('Открыть на чтение')
+  assert.deepEqual(attached().slice(4).map(a => a[0]), ['/Users/me/m/w'], 'each is answered for itself')
+  await p.until('Добавить…')
+  assert.deepEqual(p.errors, [])
+})
+
+test('a choice made in one chat never reaches another', async () => {
+  const p = await pane()
+  let done
+  p.w.chosen = new Promise(r => { done = r })
+  await p.click('Добавить…')
+  p.w.$sid.set('local-2'); p.w.$stored.set('local-2')
+  await new Promise(r => setTimeout(r, 200))
+  done([{ path: '/Users/me/x/one', folder: false, secret: false, link: null, writable: false }, { path: '/Users/me/x/two', folder: false, secret: false, link: null, writable: false }])
+  await new Promise(r => setTimeout(r, 200))
+  assert.deepEqual(p.calls('attach').map(c => c[1].session_id), ['local-1', 'local-1'])
+  assert.deepEqual(p.errors, [])
 })
 
 test('right click on a folder: Finder, copy, mode', async () => {

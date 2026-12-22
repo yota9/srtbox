@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import audit, lang
+from . import audit, lang, picker
 from .asking import TEMPORARY, looks_secret
 from .chats import DRAFT, Chats, usable
 from .policy import MACOS, SYSTEM, PolicyError, check_host, clean_host, linked, real
@@ -229,6 +229,20 @@ class Panel:
             raise PolicyError(f"Finder did not open: {exc}") from None
         return {"ok": True}
 
+    def pick(self, params: dict, *, session_id: str | None = None, **_: Any) -> dict:
+        """The user chooses folders and files in a macOS window. The pane then opens each for reading, or first asks: beside keys,
+        when the choice was a link (a command may have put it there), and when it is open for writing, which the new rule would end."""
+        chat, found = self._chat(params, session_id), {}
+        chosen = picker.pick()
+        policy, places = self._chats.effective(chat, self._p.settings()), self._p.places(chat) or (self._project(chat, params), None)
+        for name, target in chosen:
+            path = real(target)
+            one = {"path": str(path), "folder": path.is_dir(), "secret": looks_secret(path), "link": str(name) if linked(str(name), path) else None,
+                   "writable": policy.writable(path, *places)}
+            if one["link"] is None or str(path) not in found:  # chosen both itself and by a link: no question about the link
+                found[str(path)] = one
+        return {"chosen": list(found.values())}
+
     @staticmethod
     def _shown_paths(out: dict) -> set[str]:
         common = out.get("common") or {}
@@ -352,7 +366,7 @@ class Panel:
             if params.get("keep") is True or text("mode") == "none":  # changes the rule itself, not what this chat made of it
                 self._p.set_common_folder(text("path"), text("mode"))
             else:
-                self._p.give(chat, text("path"), text("mode"), everyone=True, project=self._project(chat, params))
+                self._p.give(chat, text("path"), text("mode"), everyone=True, project=self._project(chat, params), exact=params.get("exact") is True)
             self._p.denials.forget(chat, "file", text("path"))
         elif action == "common_site":
             self._p.set_common_site(clean_host(text("host")), text("verb"))

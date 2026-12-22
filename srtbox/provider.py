@@ -900,14 +900,16 @@ class SrtboxProvider(TerminalEnvironmentProvider):
                 self._set_config(key, value)
         self._rights_changed("")
 
-    def set_common_folder(self, raw: str, mode: str) -> Path:
-        """mode: ro, rw or none."""
+    def set_common_folder(self, raw: str, mode: str, exact: bool = False) -> Path:
+        """mode: ro, rw or none. exact: see Chats.attach."""
         if mode not in ("ro", "rw", "none"):
             raise PolicyError("mode must be ro, rw or none")
         if mode == "none":
             path = real(os.path.expanduser(raw))  # a folder that is gone or no longer allowed can still be removed
         else:
             path = check_path("folder", raw, self.settings().hidden)
+            if exact and str(path) != raw:
+                raise PolicyError(f"{raw} leads to {path} now")
             if not path.exists():
                 raise PolicyError(f"{path} does not exist")
             if mode == "rw":
@@ -925,7 +927,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
             grant = self.chats.attach(chat, raw, mode, self.settings().hidden, until=until, project=project, exact=exact)
             self.links.again(grant["path"])
             return grant
-        path = self.set_common_folder(raw, mode)
+        path = self.set_common_folder(raw, mode, exact)
         self.links.again(str(path))
         self.chats.drop(chat, str(path))
         if path == project and mode == "rw":

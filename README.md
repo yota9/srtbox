@@ -31,7 +31,7 @@ in Hermes Desktop or with the `/sandbox` command.
 - **Questions in a window.** A closed site, local port, home-network device or folder brings up a dialog:
   *Deny*, *For 10 minutes*, *This chat* or *All chats*. No answer within a minute means no (`ask_seconds`); a chat
   can wait as long as it takes instead (*Wait for my answer* in the pane, `/sandbox wait on`).
-- **Prompt-injection guard.** Once a chat reads text from the web, the plugin marks it. From then on terminal
+- **Prompt-injection guard.** Once a chat reads text from the web, search results included, the plugin marks it. From then on terminal
   commands, cron jobs, skill changes and memory writes need confirmation. Files that other tools read as
   instructions or run on their own (`AGENTS.md`, `.github/workflows`, `.envrc`, …) are closed for writing.
 - **Tools outside the sandbox are gated.** Browser control, `computer_use`, page previews and MCP servers run on
@@ -238,12 +238,14 @@ Changes apply on top of the settings and only to the current chat. Only the user
 | `terminal on\|approve\|off\|default` | `terminal` and `execute_code` |
 | `host on\|approve\|off\|default` | Browser, page previews and `computer_use` |
 | `mcp <server> on\|approve\|off\|default` | One MCP server in this chat |
-| `search on\|off\|default` | Web search |
+| `search on\|approve\|off\|default` | Web search. `approve`: asks before each search. Follows the network mode |
 | `net off\|all\|black\|white\|manual\|default` | Network mode |
 | `net allow\|deny\|rm <site>` | Site lists; also `localhost:8080` (to reach a program there) and device addresses |
 | `serve <port>`, `serve rm <port>` | A server of the chat on a port of this computer |
 | `attach <path> ro\|rw`, `revoke <number>` | File access |
 | `trust` | Remove the "read the web" mark |
+| `quiet on\|off` | Do not ask about terminal commands after web content; the mark stays |
+| `quiet mcp on\|off` | The same for MCP servers |
 | `wait on\|off` | Questions wait for an answer as long as it takes, or close after `ask_seconds` |
 | `stop` | Stop the chat's background processes |
 
@@ -271,7 +273,7 @@ Changes apply on top of the settings and only to the current chat. Only the user
 |---|---|
 | A subagent, a continuation after context compression | Shared with the chat from the first call |
 | A branch | A copy of the chat's rights and "read the web" mark when it is created, independent afterwards. *For 10 minutes* answers are not copied |
-| `/bg`, `/btw`, cron, API rooms | Strict rights: see [Limitations](#limitations) |
+| `/bg`, `/btw`, cron, kanban cards, API rooms, requests of other agents (A2A) | Strict rights: see [Limitations](#limitations) |
 
 ## Configuration
 
@@ -287,11 +289,12 @@ next command.
 | `trusted_sites` | empty | A download from these sites does not mark the chat as having read the web, e.g. `pypi.org`. This does not open the site |
 | `terminal_mode` | `on` | Terminal in new chats: `on`, `approve`, `off` |
 | `host_mode` | `approve` | Tools outside the sandbox: `on`, `approve`, `off` |
-| `search_mode` | `on` | Web search: `on`, `off` |
-| `web_tools` | empty | More tools that bring in text from others and mark the chat, added to the built-in list: `web_search`, an MCP server (`mcp__name__*`), another plugin's tool |
+| `search_mode` | `on` | Web search: `on`, `approve` (ask before each search), `off` |
+| `web_tools` | empty | More tools that bring in text from others and mark the chat, added to the built-in list, such as another plugin's tool |
 | `known_tools` | empty | More harmless tools: they neither mark the chat nor ask. Added to the built-in list |
 | `guarded_names` | empty | More files closed for writing while the chat is marked, e.g. `.continuerules`. Latin letters, digits and `. _ -`. Added to the built-in list |
 | `built_in_*` | — | Read-only: what the plugin does with each of Hermes' tools, listed under the field. One place in the code, [srtbox/catalog.py](srtbox/catalog.py) |
+| `safe_mcp` | empty | Trusted MCP servers: their answers do not mark a chat. Written by the pane, like `mcp_modes` |
 | `mcp_modes` | empty | MCP server modes for all chats. Written by the pane; do not edit by hand, it stores a fingerprint of each server's settings |
 | `language` | `auto` | Language of the pane, dialogs and `/sandbox`: `auto` (follows Hermes), `en`, `ru` |
 | `ask_seconds` | `60` | How long a sandbox question waits for an answer before it closes as a refusal, 10 to 590 seconds |
@@ -309,9 +312,9 @@ start or the plugin is off, they do not run. Tools that Hermes runs itself bypas
 | What | Protection |
 |---|---|
 | `browser_exec`, `browser_cdp`, `computer_use`, `desktop_preview`, `drive_preview` | The *Outside the sandbox* switch; asks by default |
-| MCP servers, including through `project_mcp` | A switch per server; asks by default |
+| MCP servers, including through `project_mcp` | A switch per server. Servers from Hermes' settings are on, those from a project's `.mcp.json` ask; after web content all of them ask. An answer sets the "read the web" mark unless the server is in *Trusted* (a button in the *MCP servers* section, for all chats) |
 | Other plugins | None: you trust them yourself |
-| `web_search`, `x_search` | The *Web search* switch, on by default. Closed when the network is off; off in *Allowed sites only* until you turn it on. *Search history* lists the last queries (`history_limit`) with the links found |
+| `web_search`, `x_search` | The *Web search* switch: *On* (default), *Ask* (shows each query before it is sent), *Off*. Results carry long excerpts of pages, which may hold hidden instructions, so a search sets the "read the web" mark. Closed when the network is off; off in *Allowed sites only* until you turn it on. A change of the network mode, here or for all chats, takes back *On* chosen here; *Ask* stays, and *Off* stays until you open *All sites*. *Search history* lists the last queries (`history_limit`) with the links found |
 | `web_extract`, images and videos by URL | The chat's network mode: the plugin checks the address before the call, and where the page ended after redirects, as the fetcher reports it ([srtbox/web.py](srtbox/web.py)) |
 | Commands you type yourself: the terminal pane, `!command` | None |
 
@@ -327,7 +330,16 @@ others: the plugin asks, and marks the chat. If it is harmless, add it to `known
 whether the agent may call it: *On*, *Ask* or *Off*. *Off* blocks the calls, but the server keeps running and the
 model still sees its tools; to stop it entirely, use Hermes' own MCP settings. The choice is tied to the server's
 address or command: if they change, it goes back to *Ask*. *Make it the mode for all chats* saves the choice for
-every chat without its own. A scheduled task cannot answer a question, so it needs *On* for all chats.
+every chat without its own.
+
+- A server from Hermes' settings is *On* until you choose otherwise. One from a project's `.mcp.json` starts with *Ask*:
+  that file comes with the repository and may start any program outside the sandbox.
+- After web content a server that is *On* asks too, a trusted one included: trust says that it brings in no text of
+  strangers, not that it cannot send or change anything. *Do not ask about MCP after the web* (`/sandbox quiet mcp on`)
+  stops these questions in one chat.
+- An answer "for the whole session" covers that server in that chat.
+- Subagents have the rights of their chat. Background tasks (`/bg`, `/btw`, cron, kanban cards, API rooms) may call only trusted servers
+  that are *On* for all chats, and only until they read web content.
 
 There are two kinds of MCP servers:
 
@@ -354,15 +366,23 @@ sandbox* switch holds them back.
 Only `terminal.backend: local` in `config.yaml` moves everything back to the host, and commands cannot reach that
 file.
 
-**After a web page.** Once a chat reads a page with a Hermes tool or downloads one with a command (`curl`, a script,
-`execute_code`; home-network devices do not count), the terminal, cron jobs, skill changes and Hermes memory writes
-(`memory`) need confirmation. While the mark is on, these are closed for writing in every writable folder:
+**After a web page.** Once a chat searches the web, gets an answer from an MCP server that is not in *Trusted*, reads a
+page with a Hermes tool or downloads one with a command (`curl`, a script,
+`execute_code`; home-network devices do not count), the terminal, MCP servers, cron jobs, kanban cards (new ones,
+comments, results, attachments), skill changes and Hermes memory writes (`memory`) need confirmation. The worker of a
+kanban card finishes its own card without a question; the card is marked instead, and so is every chat that reads it or
+is told of its result. While the mark is on, these are closed for writing in every writable folder:
 `AGENTS.md`, `CLAUDE.md`, `HERMES.md`, `.hermes.md`, `.cursorrules`, the folders `.hermes`, `.agents`, `.cursor`,
 `.husky` and `.github/workflows`, and the files `.pre-commit-config.yaml` and `.envrc` (case-insensitive). An answer
-"for the whole session" lasts until the chat reads something new.
+"for the whole session" lasts until the chat reads something new. *Do not ask about commands after the web* under *Terminal*
+(`/sandbox quiet on`) stops the questions about terminal commands in one chat, after a warning. The mark, the closed
+files and the questions about jobs, skills and memory stay. *Remove the mark…* under *This chat* (`/sandbox trust`)
+removes the mark with all it does. Moving a switch to *On* does not.
 
 If Hermes runs in yolo mode or with `approvals.mode: off`, such calls are blocked: Hermes would approve them without a
-human.
+human. The same goes for runs with nobody to answer when `approvals.cron_mode`, `single_query_mode` or
+`unattended_mode` is `approve`. One exception: a terminal that is on *Ask* runs commands there, inside the sandbox, until
+the chat has read web content.
 
 ## More details
 
@@ -450,7 +470,9 @@ untrusted and limit the damage it can do, rather than rely on the model:
 - `kill <pid>` in a new command does not stop a process started by an earlier one. Use the Hermes tool or the pane.
 - Running background processes keep the file rights they started with. The `execute_code` kernel is restarted.
   `/sandbox revoke` does not take access from running background processes; `/sandbox stop` ends them.
-- MCP tool results do not mark the chat; you can add the server to `web_tools`.
+- Whether an MCP server passes on text from the web is not visible from outside. Every server counts as if it did until you
+  put it in *Trusted*; after its program or address changes you have to do so again. A server whose program or address is
+  not known cannot be put there.
 - Any connection a command makes to a site sets the mark, `pip install` and `git clone` included, except for
   *Trusted* sites (a button in the *Network* section). *Visited* next to it shows where the chat's commands and Hermes
   tools went and can add a site to the trusted list. Trust applies to commands only: `web_extract`
@@ -465,10 +487,11 @@ untrusted and limit the damage it can do, rather than rely on the model:
 - MCP servers not started through `srt-mcp` run on the host; the question only decides whether the agent may call
   them. A server connected to Hermes is already running before the question.
 - Runs without a session (cron, CLI without a chat) get the settings only, without chat rights.
-- **Chats with an unusual id start with strict rights, not the settings.** Hermes has two usual id shapes:
-  `local-…` (made through the gateway) and `20261218_093000_ab12cd` (CLI without the gateway, the first chat after
-  install, messengers). `/bg` and `/btw` tasks, cron, API rooms and anything Hermes adds later are strict: the terminal
-  asks, the browser and MCP servers are off, the network is whitelist-only, the project is read-only and folders from
+- **Automated chats and chats with an unusual id start with strict rights, not the settings.** Hermes has two usual id
+  shapes: `local-…` (made through the gateway) and `20261218_093000_ab12cd` (CLI without the gateway, the first chat after
+  install, messengers). Cron runs, kanban cards, API rooms and requests of other agents have such ids too; the plugin
+  tells them by Hermes' record of what created the chat. These, `/bg` and `/btw` tasks and anything Hermes adds later are
+  strict: the terminal asks (with nobody there Hermes refuses, unless `approvals.cron_mode` or `single_query_mode` is `approve`), the browser and MCP servers are off (except trusted servers), the network is whitelist-only, the project is read-only and folders from
   the settings are closed. Hermes does not tell plugins which chat started a `/bg` task, and the settings might be
   wider than that chat's rights. What `/sandbox` grants such a chat still applies.
 - A server the chat runs on an opened port could be reachable from other machines for up to three seconds before the

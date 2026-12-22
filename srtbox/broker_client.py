@@ -10,6 +10,7 @@ import os
 import re
 import select
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -65,6 +66,7 @@ class BrokerClient:
         self._violations: collections.OrderedDict[str, list[str]] = collections.OrderedDict()
         self._violation_seen = threading.Condition()
         self._closed = threading.Event()
+        self._stopping, self._stopped = threading.Lock(), False
         if not (ROOT / "node_modules" / "@anthropic-ai" / "sandbox-runtime").is_dir():
             raise BrokerError(f"srt is not installed: run ./install.sh or `npm ci` in {ROOT}")
         # A short private directory: macOS limits a socket path to 103 bytes.
@@ -136,22 +138,32 @@ class BrokerClient:
         self._stop_process()
 
     def _stop_process(self) -> None:
-        proc = getattr(self, "_proc", None)
-        if proc is not None:
-            for pipe in (proc.stdin, proc.stdout):
+        with self._stopping:
+            if self._stopped:
+                return
+            self._stopped = True
+            proc = getattr(self, "_proc", None)
+            if proc is not None:
+                for pipe in (proc.stdin, proc.stdout):
+                    try:
+                        pipe.close()  # the broker exits when its stdin ends
+                    except OSError:
+                        pass
                 try:
-                    pipe.close()  # the broker exits when its stdin ends
-                except OSError:
+                    proc.wait(5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                # srt's `log stream` outlives a broker that was killed or crashed, and keeps a part of a core busy. The broker
+                # leads a group of its own with nothing else in it: Hermes starts the commands, not the broker.
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:  # nobody is left, as after an ordinary end
                     pass
-            try:
-                proc.wait(5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-        sock = getattr(self, "_sock", None)
-        if sock is not None:
-            sock.close()
-        shutil.rmtree(self._dir, ignore_errors=True)
+            sock = getattr(self, "_sock", None)
+            if sock is not None:
+                sock.close()
+            shutil.rmtree(self._dir, ignore_errors=True)
 
     def _ping(self) -> None:
         while not self._closed.wait(_PING_SECONDS):
@@ -175,6 +187,7 @@ class BrokerClient:
             for fut in waiting.values():
                 if not fut.done():
                     fut.set_exception(BrokerError("the sandbox broker stopped"))
+            self._stop_process()  # it may have died by itself, and nobody calls close() then
 
     def _dispatch(self, msg: dict) -> None:
         if msg.get("id") is not None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 def register(ctx) -> None:
     from .srtbox.catalog import tool_lists
     from .srtbox.command import SandboxCommand
-    from .srtbox.guard import fail_closed, make_file_gate, make_hook
+    from .srtbox.guard import fail_closed, make_card_marks, make_file_gate, make_hook, make_mcp_marks
     from .srtbox.mcp import Servers
     from .srtbox.panel import Panel
     from .srtbox.web import make_preview_gate, make_web_gate
@@ -18,10 +18,17 @@ def register(ctx) -> None:
     servers = Servers(provider.folder_of)
     ctx.register_terminal_environment_provider(provider)
     ctx.register_hook("pre_tool_call", make_hook(provider.chats, provider.active, provider.may_write, servers))
+    mcp_started, mcp_ended, mcp_gate = make_mcp_marks(provider.chats, provider.active, servers)
+    ctx.register_hook("on_tool_start", mcp_started)
+    ctx.register_hook("post_tool_call", mcp_ended)
     # First: it sees every answer, also one another gate gives without running the tool.
     ctx.register_middleware("tool_execution", fail_closed(make_notes_gate(provider.chats, provider.active, provider)))
     ctx.register_middleware("tool_execution", fail_closed(make_file_gate(provider.chats, provider.active, provider)))
     ctx.register_middleware("tool_execution", fail_closed(make_web_gate(provider.chats, provider.active, provider)))
+    ctx.register_middleware("tool_execution", fail_closed(mcp_gate))
+    card_gate, card_told = make_card_marks(provider.chats, provider.active)
+    ctx.register_middleware("tool_execution", fail_closed(card_gate))
+    ctx.register_hook("pre_llm_call", card_told)
     ctx.register_middleware("tool_execution", fail_closed(make_preview_gate(provider.chats, provider.active, provider)))
     ctx.register_middleware("tool_execution", fail_closed(make_report_gate(provider.chats, provider.active, provider)))
     ctx.register_middleware("tool_execution", fail_closed(make_made_gate(provider.chats, provider.active, provider)))
@@ -43,6 +50,6 @@ def register(ctx) -> None:
         ctx.register_rpc(f"policy.{name}", getattr(panel, name))
     # dispatch: closing the network must not wait for the running command to end.
     ctx.register_command("sandbox", SandboxCommand(provider.chats, provider.settings, provider.active, provider.find_env, servers, provider.hermes_ports, provider.ask_seconds),
-                         description="Chat rights: terminal, network, files", args_hint="status|terminal|host|mcp|search|wait|net|serve|attach|revoke|trust|stop",
+                         description="Chat rights: terminal, network, files", args_hint="status|terminal|host|mcp|search|wait|net|serve|attach|revoke|trust|quiet|stop",
                          busy_policy="dispatch")
     ctx.on_unload(provider.close_all)

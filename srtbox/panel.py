@@ -128,7 +128,7 @@ class Panel:
             "host": {"value": self._chats.host(chat), "own": data["host"] is not None},
         }
         try:
-            out["mcp"] = [{"name": s.name, "id": s.id, "where": s.where, "live": live, "value": self._chats.mcp(chat, s), "common": self._chats.mcp_common(s)}
+            out["mcp"] = [{"name": s.name, "id": s.id, "where": s.where, "live": live, "value": self._chats.mcp(chat, s), "common": self._chats.mcp_common(s), "safe": self._chats.mcp_safe(s), "known": s.known}
                           for s, live in self._servers.all(session_id or "")]
         except Exception as exc:  # Hermes' own list; the other rights do not depend on it
             logger.warning("srtbox: the MCP servers cannot be listed: %s", exc)
@@ -151,7 +151,8 @@ class Panel:
         out["common"] = {"mode": base.net["mode"], "allow": list(base.net["allow"]), "deny": list(base.net["deny"]),
                          "files": [{"path": p, "mode": mode, "usable": usable(Path(p)), "on": p not in off, "own": p in own, "links": self._p.links.of(p)} for p, mode in common.items()],
                          "system": [{"path": str(p), "on": str(p) not in off} for p in SYSTEM], "macos": [str(p) for p in MACOS]}
-        out["search"] = {"value": self._chats.search(chat, policy.net["mode"]), "own": data["search"] is not None}
+        out["search"] = {"value": self._chats.search(chat, policy.net["mode"]), "own": self._chats.own_search(chat, policy.net["mode"]) is not None}
+        out["quiet"], out["quiet_mcp"] = bool(data.get("quiet")), bool(data.get("quiet_mcp"))
         out["patient"], out["ask_seconds"] = bool(data.get("patient")), self._p.ask_seconds()
         out["instructions"] = data.get("instructions") or ""
         out["commands"] = [{**c, "id": _id(c["target"]), "target": c["target"][:_ROW], "cut": len(c["target"]) > _ROW} for c in self._p.commands.of(chat)]
@@ -199,7 +200,7 @@ class Panel:
         for raw in [i for i in ids if isinstance(i, str) and 0 < len(i) <= 200][:300]:
             chat = self._chats.resolve(raw)
             data = self._chats.get(chat)
-            out[raw] = {"terminal": self._chats.terminal(chat), "host": self._chats.host(chat), "net": data["net_mode"] or mode, "taint": bool(data["taint"])}
+            out[raw] = {"terminal": self._chats.terminal(chat), "host": self._chats.host(chat), "net": data["net_mode"] or mode, "taint": bool(data["taint"]), "quiet": bool(data.get("quiet"))}
         return {"badges": out, "language": lang.chosen()}
 
     def check(self, params: dict, *, session_id: str | None = None, **_: Any) -> dict:
@@ -284,22 +285,29 @@ class Panel:
     def _change(self, params: dict, *, session_id: str | None = None, **_: Any) -> dict:
         chat, action = self._chat(params, session_id), params.get("action")
         if (action == "arm") != (chat == DRAFT) and action not in (
-                "reset", "terminal", "host", "mcp", "common_mcp", "trusted_site", "clear_visits", "clear_opened", "clear_commands", "clear_searches", "search", "patient", "instructions", "net_mode", "net_host", "serve", "attach", "revoke", "promote", "demote", "project_mode", "common_here", "common_folder", "common_site", "common_net_mode"):
+                "reset", "terminal", "host", "mcp", "common_mcp", "safe_mcp", "trusted_site", "clear_visits", "clear_opened", "clear_commands", "clear_searches", "search", "patient", "quiet", "quiet_mcp", "instructions", "net_mode", "net_host", "serve", "attach", "revoke", "promote", "demote", "project_mode", "common_here", "common_folder", "common_site", "common_net_mode"):
             raise PolicyError(f"{action!r} does not apply here")
         data = self._chats.get(chat)
         text = lambda key: params[key] if isinstance(params.get(key), str) else ""  # noqa: E731
         if action in ("terminal", "host", "search"):
             self._chats.set_switch(chat, action, text("value"))
+        elif action in ("quiet", "quiet_mcp"):
+            self._chats.set_quiet(chat, params.get("value") is True, action)
         elif action == "patient":
             self._chats.set_patient(chat, params.get("value") is True)
         elif action == "instructions":
             self._chats.set_instructions(chat, text("value"))
-        elif action in ("mcp", "common_mcp"):
+        elif action in ("mcp", "common_mcp", "safe_mcp"):
             # The id is what the user saw: a server set up anew meanwhile is not the one they meant.
             server = next((s for s, _ in self._servers.all(session_id or "") if (s.name, s.id) == (text("name"), text("id"))), None)
             if server is None:
                 raise PolicyError("this MCP server is gone or was set up differently; look again")
-            self._p.set_common_mcp(server, text("value")) if action == "common_mcp" else self._chats.set_mcp(chat, server, text("value"))
+            if action == "safe_mcp":
+                self._p.set_safe_mcp(server, params.get("value") is True)
+            elif action == "common_mcp":
+                self._p.set_common_mcp(server, text("value"))
+            else:
+                self._chats.set_mcp(chat, server, text("value"))
         elif action == "trusted_site":
             # promote and demote write the new place first, so the site is never untrusted in between.
             verb, host = text("verb"), clean_host(text("host"))
@@ -314,7 +322,7 @@ class Panel:
             else:
                 self._chats.set_trusted_site(chat, verb, host)
         elif action == "net_mode":
-            self._chats.set_net_mode(chat, text("value"))
+            self._chats.set_net_mode(chat, text("value"), self._p.settings().net["mode"])
         elif action == "net_host":
             self._chats.set_net_host(chat, text("verb"), clean_host(text("host")))
             self._p.denials.forget(chat, "net", clean_host(text("host")))
@@ -328,7 +336,7 @@ class Panel:
             host = clean_host(text("host"))
             check_host(host, "allow")
             if self._chats.effective(chat, self._p.settings()).net["mode"] == "off":
-                self._chats.set_net_mode(chat, "whitelist")
+                self._chats.set_net_mode(chat, "whitelist", self._p.settings().net["mode"])
             self._chats.set_net_host(chat, "allow", host)
             self._p.denials.forget(chat, "net", host)
         elif action == "attach":

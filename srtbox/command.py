@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import audit
-from .chats import SWITCH, Chats, usable
+from .chats import SWITCH, Chats, cause, usable
 from .lang import T
 from .policy import Policy, PolicyError, clean_host
 
@@ -18,7 +18,7 @@ HELP_RU = """Команды /sandbox:
   terminal on|approve|off|default — терминал и execute_code
   host on|approve|off|default — браузер, предпросмотр страниц, computer_use: они работают вне песочницы
   mcp <сервер> on|approve|off|default — MCP-сервер в этом чате
-  search on|off|default — поиск в интернете; при выключенной сети закрыт
+  search on|approve|off|default — поиск в интернете; approve — с вопросом перед каждым поиском; при выключенной сети закрыт, меняется вместе с режимом сети
   wait on|off — вопросы песочницы ждут ответа без ограничения или закрываются отказом через срок из настроек
   net off|all|black|white|manual|default — режим сети
   net allow|deny|rm <сайт> — списки сайтов; localhost:8080 — подключаться к порту на этом компьютере
@@ -26,13 +26,15 @@ HELP_RU = """Команды /sandbox:
   attach <путь> ro|rw — открыть папку или файл
   revoke <номер> — отозвать доступ к файлам
   trust — снять пометку «читал веб»
+  quiet on|off — не спрашивать о командах терминала после чтения веба; пометка остаётся
+  quiet mcp on|off — то же для MCP-серверов
   stop — завершить фоновые процессы чата"""
 HELP_EN = """/sandbox commands:
   status — what this chat may do
   terminal on|approve|off|default — the terminal and execute_code
   host on|approve|off|default — browser, page previews, computer_use: they run outside the sandbox
   mcp <server> on|approve|off|default — an MCP server in this chat
-  search on|off|default — web search; closed when the network is off
+  search on|approve|off|default — web search; approve: asks before each search; closed when the network is off, follows the network mode
   wait on|off — the sandbox's questions wait for an answer as long as it takes, or close as a refusal after the time in the settings
   net off|all|black|white|manual|default — network mode
   net allow|deny|rm <site> — site lists; localhost:8080 lets the chat connect to a port on this computer
@@ -40,6 +42,8 @@ HELP_EN = """/sandbox commands:
   attach <path> ro|rw — open a folder or file
   revoke <number> — take file access back
   trust — remove the "read the web" mark
+  quiet on|off — do not ask about terminal commands after web content; the mark stays
+  quiet mcp on|off — the same for MCP servers
   stop — stop the chat's background processes"""
 
 
@@ -93,12 +97,17 @@ class SandboxCommand:
         lines = [] if self._active() else [T("⚠ Песочница НЕ включена: terminal.backend не srtbox. Права ниже не действуют.", "⚠ The sandbox is NOT on: terminal.backend is not srtbox. The rights below do not apply.")]
         lines.append(f"{T('Терминал', 'Terminal')}: {_sw(self._chats.terminal(chat))}")
         lines.append(f"{T('Вне песочницы (браузер, предпросмотр, computer_use)', 'Outside the sandbox (browser, previews, computer_use)')}: {_sw(self._chats.host(chat))}")
-        lines += [f"{T('MCP-сервер', 'MCP server')} {s.name}: {_sw(self._chats.mcp(chat, s))}" for s, _ in self._servers.all(chat)]
+        lines += [f"{T('MCP-сервер', 'MCP server')} {s.name}: {self._mcp(chat, s)}" for s, _ in self._servers.all(chat)]
         lines.append(f"{T('Поиск в интернете', 'Web search')}: {_sw(self._chats.search(chat, policy.net['mode']))}")
         lines.append(self._wait_line(chat))
         if data["taint"]:
-            lines.append(T(f"⚠ Чат читал веб ({data['taint']['tool']}, {_ago(data['taint']['at'])}): команды требуют подтверждения. Снять: /sandbox trust",
-                           f"⚠ The chat read the web ({data['taint']['tool']}, {_ago(data['taint']['at'])}): commands need confirmation. To remove: /sandbox trust"))
+            what = T("команды терминала идут без вопросов, остальное требует подтверждения", "terminal commands run without asking, the rest needs confirmation") if data.get("quiet") else T("команды требуют подтверждения", "commands need confirmation")
+            why = cause(data["taint"])
+            lines.append(f"⚠ {why[0].upper()}{why[1:]}, {_ago(data['taint']['at'])}: {what}. {T('Снять', 'To remove')}: /sandbox trust")
+        elif data.get("quiet"):
+            lines.append(self._quiet_line(chat))
+        if data["quiet_mcp"]:
+            lines.append(self._quiet_mcp_line(chat))
         lines.append(f"{T('Сеть', 'Network')}: {_net(policy.net['mode'])}")
         for key, label in (("allow", T("разрешены", "allowed")), ("deny", T("запрещены", "blocked"))):
             if policy.net[key]:
@@ -141,14 +150,39 @@ class SandboxCommand:
         if rest[0] not in known:
             return T(f"Сервера {rest[0]} нет. Есть: {', '.join(known) or 'ни одного'}", f"No server {rest[0]}. There are: {', '.join(known) or 'none'}")
         self._chats.set_mcp(chat, known[rest[0]], value)
-        return f"{T('MCP-сервер', 'MCP server')} {rest[0]}: {_sw(self._chats.mcp(chat, known[rest[0]]))}"
+        return f"{T('MCP-сервер', 'MCP server')} {rest[0]}: {self._mcp(chat, known[rest[0]])}"
+
+    def _mcp(self, chat: str, server: Any) -> str:
+        mode = self._chats.mcp(chat, server)
+        return _sw(mode) + (T(", но спрашивает: в чате чужой текст", ", but asks: the chat holds text of others") if mode == "on" and self._chats.mcp_asks(chat, server) else "")
 
     def do_search(self, chat: str, rest: list[str]) -> str:
         value = rest[0].lower() if len(rest) == 1 else ""
-        if value not in ("on", "off", "default"):
-            return f"{T('Нужно', 'Usage')}: /sandbox search on|off|default"
+        if value not in (*SWITCH, "default"):
+            return f"{T('Нужно', 'Usage')}: /sandbox search on|approve|off|default"
         self._chats.set_switch(chat, "search", value)
         return f"{T('Поиск в интернете', 'Web search')}: {_sw(self._chats.search(chat, self._chats.effective(chat, self._base()).net['mode']))}"
+
+    def do_quiet(self, chat: str, rest: list[str]) -> str:
+        mcp = len(rest) == 2 and rest[0].lower() == "mcp"
+        value = rest[-1].lower() if mcp or len(rest) == 1 else ""
+        if value not in ("on", "off"):
+            return f"{T('Нужно', 'Usage')}: /sandbox quiet [mcp] on|off"
+        if mcp:
+            self._chats.set_quiet(chat, value == "on", "quiet_mcp")
+            return self._quiet_mcp_line(chat)
+        self._chats.set_quiet(chat, value == "on")
+        return self._quiet_line(chat)
+
+    def _quiet_mcp_line(self, chat: str) -> str:
+        if self._chats.get(chat)["quiet_mcp"]:
+            return T("После чтения веба: MCP-серверы без вопросов", "After web content: MCP servers are called without asking")
+        return T("После чтения веба: вызовы MCP-серверов требуют подтверждения", "After web content: calls to MCP servers need confirmation")
+
+    def _quiet_line(self, chat: str) -> str:
+        if self._chats.get(chat).get("quiet"):
+            return T("После чтения веба: команды терминала без вопросов", "After web content: terminal commands run without asking")
+        return T("После чтения веба: команды требуют подтверждения", "After web content: commands need confirmation")
 
     def _wait_line(self, chat: str) -> str:
         if self._chats.get(chat).get("patient"):
@@ -165,7 +199,7 @@ class SandboxCommand:
     def do_net(self, chat: str, rest: list[str]) -> str:
         verb = rest[0].lower() if rest else ""
         if verb in (*NET_ALIASES, "default") and len(rest) == 1:
-            self._chats.set_net_mode(chat, NET_ALIASES.get(verb, "default"))
+            self._chats.set_net_mode(chat, NET_ALIASES.get(verb, "default"), self._base().net["mode"])
         elif verb in ("allow", "deny", "rm") and len(rest) == 2:
             host = clean_host(rest[1])
             if not self._chats.set_net_host(chat, verb, host) and verb == "rm":

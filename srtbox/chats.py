@@ -13,14 +13,18 @@ from typing import Any, Callable
 
 from . import audit
 from .catalog import listed, tool_lists, unknown
-from .policy import NET_MODES, SYSTEM, Policy, PolicyError, check_host, check_path, check_writable, clean_host, check_trusted, real, site_matches
+from .lang import T
+from .policy import NET_MODES, SYSTEM, Policy, PolicyError, common_net_mode, check_host, check_path, check_writable, clean_host, check_trusted, real, site_matches
 
 logger = logging.getLogger(__name__)
 _GUARD_NAME = re.compile(r"(?!.*(?:^|/)\.\.?(?:/|$))[\w.-]+(?:/[\w.-]+)*", re.ASCII)  # as broker/src/fspolicy.mjs
 SWITCH = ("on", "approve", "off")
-EMPTY = {"terminal": None, "host": None, "search": None, "net_mode": None, "allow": [], "deny": [], "files": [], "off": [], "project": None, "until": {}, "taint": None, "taint_seq": 0, "host_seq": 0, "next_id": 1,
+EMPTY = {"terminal": None, "host": None, "search": None, "net_mode": None, "allow": [], "deny": [], "files": [], "off": [], "project": None, "until": {}, "taint": None, "taint_seq": 0, "host_seq": 0, "search_seq": 0, "next_id": 1,
          "mcp": {}, "mcp_seq": 0, "mcp_base": 0, "trusted_sites": [],
          "serve": [], "serve_until": {},  # ports where the chat may run a server; apart from "allow", which only lets it connect
+         "search_in": None,  # the network mode "search" was chosen under; None once the mode was changed here since, except for "off"
+         "quiet": False,  # commands are not asked about after web content; the mark, and what else it does, stays
+         "quiet_mcp": False,  # the same for calls to MCP servers
          "patient": False,  # its questions wait for an answer as long as it takes, instead of closing as a refusal
          "instructions": ""}  # the user's words for the model, added to every message of the chat
 # What the user picked in the panel before the chat exists. Not a session id Hermes can issue.
@@ -31,12 +35,27 @@ _ARMED_FOR = 120  # seconds
 # gateway, the first-run chat, messengers). Anything else (bg_, btw_, cron_, room_, whatever Hermes adds later) starts from the
 # strictest rights, not the settings: Hermes does not tell a plugin which chat started a /bg task, and the settings could be
 # wider than that chat's rights. What /sandbox gives such a chat applies.
+# A "local-" id alone does not mean a person: Hermes also gives one to a cron run, a kanban worker, an API room and another
+# agent's request. Its record of the chat says what created it; a creator not listed here is one Hermes added later.
 _USUAL = re.compile(r"local-.+|\d{8}_\d{6}_[0-9a-f]{6,32}")
+_PEOPLE = frozenset({None, "", "local", "unknown", "cli", "tui", "gui", "desktop", "webui", "acp", "oneshot", "tool"})
+_AUTOMATED = frozenset({"cron", "kanban", "a2a", "bot_room"})
 _STRICT = {"terminal": "approve", "host": "off", "net_mode": "whitelist", "project": "ro"}
 
 
-def strict_chat(chat: str) -> bool:
-    return bool(chat) and chat != DRAFT and _USUAL.fullmatch(chat) is None
+def cause(taint: dict) -> str:
+    """What marked the chat, for the user. An MCP server may never have been on the web, but its text is as foreign."""
+    tool = taint["tool"]
+    return T(f"в чате чужой текст ({tool})", f"the chat holds text of others ({tool})") if tool.startswith(("MCP ", "kanban ")) else T(f"чат читал веб ({tool})", f"the chat has read web content ({tool})")
+
+
+def own_card() -> str:
+    """The kanban card this process was started to work on, or "". A subagent and a cron run in there do not own it."""
+    try:
+        from agent.delegation_context import owned_kanban_task
+    except ImportError:  # an older Hermes: then the worker is asked like any other chat
+        return ""
+    return owned_kanban_task()
 
 
 class Chats:
@@ -48,9 +67,12 @@ class Chats:
 
     def __init__(self, state: Any, get_config: Callable[..., Any], changed: Callable[[str], None] = lambda chat: None,
                  defaults: dict[str, list] | None = None,
-                 branched_from: Callable[[str], str | None] = lambda session_id: None):
-        """branched_from: the chat a session was branched from, None if it was not; raises while that cannot be told."""
+                 branched_from: Callable[[str], str | None] = lambda session_id: None,
+                 created_by: Callable[[str], str | None] = lambda session_id: None):
+        """branched_from: the chat a session was branched from, None if it was not; raises while that cannot be told.
+        created_by: what created a session, as Hermes recorded it; LookupError while there is no record."""
         self._state, self._get_config, self._changed, self._branched_from = state, get_config, changed, branched_from
+        self._created_by, self._strict = created_by, {}
         self._defaults = {**tool_lists(), **(defaults or {})}
         self._looked: set[str] = set()
         self._lock = threading.RLock()
@@ -90,6 +112,22 @@ class Chats:
     def resolve(self, session_id: str) -> str:
         return (self.known(session_id) or session_id) if session_id else ""
 
+    def strict(self, chat: str) -> bool:
+        """Whether the chat starts from the strictest rights: see _USUAL."""
+        if not chat or chat == DRAFT:
+            return False
+        if _USUAL.fullmatch(chat) is None:
+            return True
+        if chat not in self._strict:
+            try:
+                creator = self._created_by(chat)
+            except LookupError:  # Hermes records an automated run before it starts, so this is a chat it has not saved yet
+                return False
+            except Exception as exc:  # the call is refused and the next one looks again
+                raise PolicyError(f"cannot read what started this chat: {exc}") from exc
+            self._strict[chat] = creator in _AUTOMATED or chat.startswith("local-") and creator not in _PEOPLE
+        return self._strict[chat]
+
     def inherit(self, chat: str) -> None:
         """A branch holds a copy of the other chat's messages, so it starts with a copy of its rights, the "read web" mark
         included. After that the two are independent. Asked for wherever a chat is first seen: messengers announce no open."""
@@ -124,7 +162,7 @@ class Chats:
     def get(self, chat: str) -> dict[str, Any]:
         saved = self._state.get(self._key("chat", chat)) if chat else None
         data = {**copy.deepcopy(EMPTY), **(saved if isinstance(saved, dict) else {})}
-        if strict_chat(chat):
+        if self.strict(chat):
             data.update({k: v for k, v in _STRICT.items() if data[k] is None})
         # Rights given for ten minutes end here; every reader comes through this function.
         now = time.time()
@@ -151,7 +189,7 @@ class Chats:
     def draft_is_set(self) -> bool:
         data = self.get(DRAFT)
         return any(data[k] for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "project", "mcp", "trusted_sites",
-                                     "patient", "instructions"))
+                                     "patient", "quiet", "quiet_mcp", "instructions"))
 
     def open_draft(self, key: str) -> None:
         """key: Hermes' own name for the chat being prepared. It changes with every "New chat", and the rights start over."""
@@ -169,8 +207,9 @@ class Chats:
     def reset(self, chat: str) -> None:
         """Back to what all chats have. That the chat has read web content is a fact and not a setting, so it stays."""
         def change(d: dict) -> None:
-            d.update({k: copy.deepcopy(EMPTY[k]) for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "project", "until", "mcp", "trusted_sites", "serve", "serve_until", "patient")})
+            d.update({k: copy.deepcopy(EMPTY[k]) for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "project", "until", "mcp", "trusted_sites", "serve", "serve_until", "patient", "quiet", "quiet_mcp", "search_in")})
             d["host_seq"] += 1
+            d["search_seq"] += 1
             d["mcp_seq"] += 1
             d["mcp_base"] = d["mcp_seq"]
         self.update(chat, change)
@@ -213,6 +252,7 @@ class Chats:
                     self._state.set(key, None)  # Hermes' plugin state has no delete
                 ended.append(chat)
                 self._looked.discard(chat)
+                self._strict.pop(chat, None)
             for sid in gone:
                 if self.known(sid):
                     self._state.set(self._key("alias", sid), None)
@@ -223,7 +263,10 @@ class Chats:
 
     # --- switches ---
     def _switch(self, chat: str, name: str, default: str) -> str:
-        value = self.get(chat)[name] or self._get_config(f"{name}_mode", default)
+        return self._or_common(self.get(chat)[name], name, default)
+
+    def _or_common(self, own: str | None, name: str, default: str) -> str:
+        value = own or self._get_config(f"{name}_mode", default)
         value = {True: "on", False: "off"}.get(value, value)  # YAML reads bare on/off as booleans
         return value if value in SWITCH else "off"
 
@@ -234,20 +277,40 @@ class Chats:
         return self._switch(chat, "host", "approve")
 
     def search(self, chat: str, net_mode: str) -> str:
-        """Closed with the network. Where only listed sites are open it is off too, unless this chat turned it on."""
-        if net_mode == "off" or (net_mode == "whitelist" and self.get(chat)["search"] is None):
+        """on, approve (each search is asked about) or off. Closed with the network. Where only listed sites are open it is off too, unless
+        this chat turned it on while in that mode."""
+        if net_mode == "off" or net_mode == "whitelist" and self.get(chat)["search_in"] != "whitelist":
             return "off"
-        return "on" if self._switch(chat, "search", "on") == "on" else "off"
+        return self._or_common(self.own_search(chat, net_mode), "search", "on")
+
+    def own_search(self, chat: str, net_mode: str) -> str | None:
+        """The chat's own choice, as far as it holds in this network mode. The mode may have changed for all chats since the
+        choice; what set_net_mode does about a change here applies then too."""
+        data = self.get(chat)
+        value, since = data["search"], data["search_in"]
+        moved = since is not None and since != net_mode
+        return None if moved and (value == "on" or value == "off" and net_mode == "all") else value
+
+    def search_asks(self, chat: str) -> bool:
+        return self.search(chat, self.net_mode(chat)) == "approve"
+
+    def net_mode(self, chat: str) -> str:
+        own = self.get(chat)["net_mode"]
+        return own if own in NET_MODES else common_net_mode(self._get_config)
 
     def set_switch(self, chat: str, name: str, value: str) -> None:
-        known = {"terminal": SWITCH, "host": SWITCH, "search": ("on", "off")}.get(name)
+        known = {"terminal": SWITCH, "host": SWITCH, "search": SWITCH}.get(name)
         if known is None or value not in (*known, "default"):
             raise PolicyError(f"{name} must be {', '.join(known or ())} or default")
+        net_mode = self.net_mode(chat) if name == "search" else None
 
         def change(d: dict) -> None:
             d[name] = None if value == "default" else value
             if name == "host":
                 d["host_seq"] += 1  # takes back what was allowed "for this session" or "always" in Hermes' window
+            if name == "search":
+                d["search_seq"] += 1  # the same for searches
+                d["search_in"] = None if value == "default" else net_mode
         self.update(chat, change)
 
     def set_instructions(self, chat: str, text: str) -> None:
@@ -259,6 +322,11 @@ class Chats:
             d["instructions"] = text
         self.update(chat, change)
 
+    def set_quiet(self, chat: str, on: bool, what: str = "quiet") -> None:
+        def change(d: dict) -> None:
+            d[what] = bool(on)
+        self.update(chat, change)
+
     def set_patient(self, chat: str, on: bool) -> None:
         def change(d: dict) -> None:
             d["patient"] = bool(on)
@@ -266,18 +334,38 @@ class Chats:
 
     # --- MCP servers ---
     def mcp_common(self, server: Any) -> str:
-        """What all chats have, unless the server has been set up differently since."""
+        """What all chats have. A choice made before the server was set up differently is void, and then the user is asked:
+        they may have turned the old one off."""
         modes = self._get_config("mcp_modes", None)
+        if modes is None or isinstance(modes, dict) and server.name not in modes:
+            return "on" if server.ours else "approve"
         saved = modes.get(server.name) if isinstance(modes, dict) else None
         mode = saved.get("mode") if isinstance(saved, dict) and saved.get("id") == server.id else None
         mode = {True: "on", False: "off"}.get(mode, mode)  # YAML reads bare on/off as booleans
         return mode if mode in SWITCH else "approve"
 
+    def mcp_safe(self, server: Any) -> bool:
+        """The user said this server brings no text of strangers. For all chats, and until the server is set up differently.
+        Of a server whose program or address is unknown nobody could tell that it became another one."""
+        if not server.known:
+            return False
+        safe = self._get_config("safe_mcp", None)
+        saved = safe.get(server.name) if isinstance(safe, dict) else None
+        return isinstance(saved, dict) and saved.get("safe") is True and saved.get("id") == server.id
+
     def mcp(self, chat: str, server: Any) -> str:
-        saved = self.get(chat)["mcp"].get(server.name)
+        data = self.get(chat)
+        saved, common = data["mcp"].get(server.name), self.mcp_common(server)
         if saved and saved["id"] == server.id and saved["mode"] in SWITCH:
             return saved["mode"]
-        return "off" if strict_chat(chat) else self.mcp_common(server)
+        if self.strict(chat):  # mostly nobody is there to answer: only what the user called safe, and only before web content
+            return "on" if common == "on" and self.mcp_safe(server) and (not data["taint"] or data["quiet_mcp"]) else "off"
+        return "approve" if saved and saved["mode"] and common == "on" else common  # chosen for another program of that name
+
+    def mcp_asks(self, chat: str, server: Any) -> bool:
+        """Hidden instructions could send something out through a server, or change what it holds, a safe one too."""
+        data, mode = self.get(chat), self.mcp(chat, server)
+        return mode == "approve" or mode == "on" and bool(data["taint"]) and not data["quiet_mcp"]
 
     def mcp_seq(self, chat: str, server: Any) -> int:
         """Part of the key of an answer given in Hermes' window: moving the server's switch takes that answer back."""
@@ -295,10 +383,20 @@ class Chats:
         self.update(chat, change)
 
     # --- network ---
-    def set_net_mode(self, chat: str, mode: str) -> None:
+    def set_net_mode(self, chat: str, mode: str, common: str) -> None:
+        """common: the mode of chats without one of their own. Web search follows the network: a change of mode takes back a
+        plain "on" chosen before it. What is stricter outlives it: "approve" always, "off" until every site is opened."""
         if mode not in (*NET_MODES, "default"):
             raise PolicyError(f"the network mode must be one of {', '.join(NET_MODES)} or default")
-        self.update(chat, lambda d: d.__setitem__("net_mode", None if mode == "default" else mode))
+
+        def change(d: dict) -> None:
+            before, after = d["net_mode"] or common, common if mode == "default" else mode
+            d["net_mode"] = None if mode == "default" else mode
+            if after != before:
+                if d["search"] == "on" or after == "all" and d["search"] == "off":
+                    d["search"] = None
+                d["search_in"] = after if d["search"] == "off" else None  # "off" still ends when all chats open every site
+        self.update(chat, change)
 
     def set_net_host(self, chat: str, verb: str, host: str, until: float | None = None) -> bool:
         """allow, deny or rm a site; returns whether the chat had it listed."""
@@ -386,6 +484,17 @@ class Chats:
             d["taint_seq"] += 1  # a session-wide approval given earlier does not cover what was read since
         if chat:
             self.update(chat, change)
+            if card := own_card():  # what Hermes itself writes down of this run, such as why it stopped, may carry the text too
+                self.mark_card(card)
+
+    def mark_card(self, card: str) -> None:
+        """A kanban card now holds words of a chat that read web content: whoever reads the card gets the mark. Kept under a key
+        of its own, because every worker is another process."""
+        if not self.card_marked(card):
+            self._state.set(self._key("card", card), True)
+
+    def card_marked(self, card: str) -> bool:
+        return self._state.get(self._key("card", card)) is True
 
     def trust(self, chat: str) -> None:
         audit.record("unmarked", chat)
@@ -432,10 +541,9 @@ class Chats:
             raise PolicyError("mode must be ro or rw")
         self.update(chat, lambda d: d.__setitem__("project", self._project(chat, mode)))
 
-    @staticmethod
-    def _project(chat: str, mode: str) -> str | None:
+    def _project(self, chat: str, mode: str) -> str | None:
         """None is the usual: writable. A strict chat's usual is read-only, so it keeps "rw" written down."""
-        return "ro" if mode == "ro" else ("rw" if strict_chat(chat) else None)
+        return "ro" if mode == "ro" else ("rw" if self.strict(chat) else None)
 
     def set_off(self, chat: str, path: str, off: bool) -> None:
         """Whether a rule made for all chats is ignored in this one."""
@@ -448,7 +556,7 @@ class Chats:
 
     def effective(self, chat: str, base: Policy) -> Policy:
         data = self.get(chat)
-        if strict_chat(chat):  # no folders from the settings; its sites list still counts
+        if self.strict(chat):  # no folders from the settings; its sites list still counts
             base = replace(base, read=(), write=())
         off = set(data["off"])
         # The chat's own choice for a folder replaces the common one, so "only read" here holds even if all chats may write.

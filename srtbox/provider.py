@@ -781,7 +781,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
         self._notes: dict[str, list[str]] = {}
         self._notes_lock = threading.Lock()
         self.store = ChatStore(data_dir)
-        self.chats = Chats(state, get_config, self._rights_changed, defaults, self._branched_from)
+        self.chats = Chats(state, get_config, self._rights_changed, defaults, self._branched_from, self._created_by)
         self._only_additions(self.chats._defaults)
         self.asker = Asker(self, request)
         audit.configure(self._hermes_home / "logs" / "srtbox-audit.jsonl")
@@ -862,6 +862,23 @@ class SrtboxProvider(TerminalEnvironmentProvider):
                 return None
             line = store.lineage.lineage(row.branched_from)  # its history may have been compressed since it began
             return str(line[0] if line else row.branched_from)
+
+    def _created_by(self, session_id: str) -> str | None:
+        """What created the chat, from the same record. "source" may be rewritten to "local" later, "created_source" is not."""
+        try:
+            from persistence_assembly import open_persistence_reader
+        except ImportError:
+            raise LookupError("this Hermes keeps no such record") from None
+        try:
+            with open_persistence_reader(self._hermes_home, patience_s=2, record_init_error=False) as store:
+                row = store.sessions.get(session_id)
+        except Exception as exc:
+            if (self._hermes_home / "state.db").exists():
+                raise RuntimeError(f"{type(exc).__name__}: {exc}") from exc  # a KeyError in there must not pass for "no record"
+            row = None  # a new Hermes that has saved nothing yet
+        if row is None:
+            raise LookupError("no record yet")
+        return getattr(row, "created_source", None) or row.source
 
     def folder_of(self, session_id: str) -> str | None:
         """The folder Hermes has on record for the chat."""
@@ -977,6 +994,15 @@ class SrtboxProvider(TerminalEnvironmentProvider):
             modes = self._get_config("mcp_modes", None)
             # Hermes merges a mapping into the saved one, so a name left out would stay: "approve" is written out too.
             self._set_config("mcp_modes", {**(modes if isinstance(modes, dict) else {}), server.name: {"mode": mode, "id": server.id}})
+        self._rights_changed("")
+
+    def set_safe_mcp(self, server: Any, safe: bool) -> None:
+        if safe and not server.known:
+            raise PolicyError(f"the program or address of {server.name} is not known, so it cannot be trusted")
+        with self._config_lock:
+            known = self._get_config("safe_mcp", None)
+            # As with mcp_modes, a name left out would stay, so "not safe" is written out too.
+            self._set_config("safe_mcp", {**(known if isinstance(known, dict) else {}), server.name: {"safe": safe, "id": server.id}})
         self._rights_changed("")
 
     def project_for(self, cwd: str) -> str | None:

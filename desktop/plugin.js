@@ -131,14 +131,14 @@ const till = at => `${T('до', 'until')} ${new Date(at * 1000).toLocaleTimeStri
 
 // Nothing in the panel may change height when a switch is moved: what comes and goes keeps its place (`aside`), texts stay.
 // Section texts show on hovering the title, so more fits in height.
-// line: what stays in the pane (the terminal's reason to ask); shown: a hint too important to hide (the sandbox is off, broken settings).
-function Section({ title, hint, aside, children, line, shown = false }) {
+// shown: a hint too important to hide (the sandbox is off, broken settings).
+function Section({ title, hint, aside, children, shown = false }) {
   const head = jsx('h3', { className: `text-sm font-medium${hint && !shown ? ' cursor-help' : ''}`, children: title })
   return jsxs('section', {
     className: 'flex flex-col gap-1.5 border-b border-(--ui-stroke-secondary) px-3 py-2 last:border-b-0',
     children: [div('flex flex-col gap-0.5',
       div('flex items-center justify-between gap-2', hint && !shown ? jsx(Tip, { label: hint, children: head }) : head, aside),
-      shown ? div(muted, hint) : line), children]
+      shown && div(muted, hint)), children]
   })
 }
 
@@ -167,6 +167,9 @@ function Row({ title, note, warn, children, copyText }) {
 // How many rows a history has; the plus: older ones were dropped.
 const tally = (rows, over) => `${rows.length}${over ? '+' : ''}`
 
+// What marked the chat. An MCP server may never have been on the web, but its text is as foreign.
+const cause = ({ tool }) => `${/^(MCP|kanban) /.test(tool) ? T('Чужой текст', 'Text of others') : T('Чат читал веб', 'The chat read the web')}: ${tool}`
+
 const small = (label, onClick, variant = 'secondary', aria) =>
   jsx(Button, { size: 'xs', variant, onClick, 'aria-label': aria, children: label })
 
@@ -187,7 +190,7 @@ function SwitchRow({ name, title, hint, state, change, confirmOn }) {
   })
 }
 
-function McpServer({ server: s, change }) {
+function McpServer({ server: s, wary, change }) { // wary: after web content a server that is on asks; answers the click on "On"
   const [asking, setAsking] = useState(null) // the action that waits for a yes
   const set = (action, value) => change({ action, name: s.name, id: s.id, value })
   const pick = (action, value) => (value === 'on' && s[action === 'mcp' ? 'value' : 'common'] !== 'on' ? setAsking(action) : set(action, value))
@@ -195,20 +198,46 @@ function McpServer({ server: s, change }) {
     div('flex items-center justify-between gap-2', jsx('div', { className: 'min-w-0 break-all text-xs', children: s.name }),
       jsx('span', { className: 'shrink-0', style: { visibility: s.value === s.common ? 'hidden' : 'visible' }, children: small(T('Сделать режимом для всех', 'Make it the mode for all'), () => pick('common_mcp', s.value), 'text') })),
     div(`${muted} break-all`, `${s.where}${s.live ? '' : T(' · не подключён', ' · not connected')}`),
-    jsx(SegmentedControl, { options: SWITCH(), value: s.value, onChange: value => pick('mcp', value) }),
+    jsx(SegmentedControl, { options: SWITCH(), value: wary && s.value === 'on' ? 'approve' : s.value, onChange: value => (wary && s.value === 'on' && value === 'on' ? wary() : pick('mcp', value)) }),
     jsx(ConfirmDialog, {
       open: asking !== null, onClose: () => setAsking(null),
       title: T(`Не спрашивать о сервере «${s.name}»${asking === 'common_mcp' ? ' ни в одном чате' : ''}?`, `Stop asking about the server “${s.name}”${asking === 'common_mcp' ? ' in every chat' : ''}?`),
-      description: T(`Агент сможет всё, что умеет этот сервер. Так будет ${asking === 'common_mcp' ? 'во всех чатах, где вы не выбрали другое' : 'в этом чате, пока вы не вернёте переключатель'}.`,
-        `The agent will be able to do whatever this server can. This holds ${asking === 'common_mcp' ? 'in every chat where you have not chosen otherwise' : 'in this chat until you move the switch back'}.`),
+      description: T(`Агент сможет всё, что умеет этот сервер. Так будет ${asking === 'common_mcp' ? 'во всех чатах, где вы не выбрали другое' : 'в этом чате, пока вы не вернёте переключатель'}.${wary ? ' Но в чате есть чужой текст, поэтому сервер пока будет спрашивать: это отключает галочка над списком.' : ''}`,
+        `The agent will be able to do whatever this server can. This holds ${asking === 'common_mcp' ? 'in every chat where you have not chosen otherwise' : 'in this chat until you move the switch back'}.${wary ? ' The chat holds text of others, so the server will still ask for now: the checkbox above the list turns that off.' : ''}`),
       confirmLabel: T('Разрешить без вопросов', 'Allow without asking'), cancelLabel: T('Отмена', 'Cancel'), destructive: true, dismissOnConfirm: true, onConfirm: () => set(asking, 'on')
     }))
 }
 
-const McpServers = ({ servers, change }) => jsx(Section, {
-  title: T('MCP-серверы', 'MCP servers'), hint: T('Пускать ли агента к серверу в этом чате. Сеть и папки ниже их не ограничивают. Совсем отключить сервер можно в настройках MCP самого Hermes.', 'Whether the agent may use the server in this chat. The network and folders below do not limit them. A server can be turned off entirely in Hermes’ own MCP settings.'),
-  children: servers.map(s => jsx(McpServer, { server: s, change }, s.name))
-})
+// For all chats: where a server takes its text from does not depend on the chat.
+function McpServers({ servers, taint, quiet, change }) {
+  const [open, setOpen] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const wary = Boolean(taint) && !quiet
+  return jsxs(Section, {
+    title: T('MCP-серверы', 'MCP servers'), hint: T('Пускать ли агента к серверу в этом чате. Сеть и папки ниже их не ограничивают. Серверы из настроек Hermes включены, пока вы не решите иначе, а о серверах из .mcp.json проекта Hermes спрашивает. После чтения веба спрашивает и о включённых. Совсем отключить сервер можно в настройках MCP самого Hermes.', 'Whether the agent may use the server in this chat. The network and folders below do not limit them. Servers from Hermes’ settings are on unless you choose otherwise; those from a project’s .mcp.json are asked about. After web content the ones that are on ask too. A server can be turned off entirely in Hermes’ own MCP settings.'),
+    children: [
+      jsx('div', { children: small(`${T('Доверенные', 'Trusted')}: ${servers.filter(s => s.safe).length} ${T('из', 'of')} ${servers.length}`, () => setOpen(true)) }),
+      jsxs('label', { className: 'flex items-start gap-2 text-sm cursor-pointer', title: T('Когда чат прочитал страницу, искал в интернете или получил ответ сервера не из доверенных, вызовы MCP-серверов требуют подтверждения. С галочкой не требуют. Режим «Спрашивать» спрашивает всегда.', 'Once the chat has read a page, searched the web or got an answer from a server that is not trusted, calls to MCP servers need confirmation. With the checkbox they do not. The “Ask” mode always asks.'), children: [
+        jsx('input', { type: 'checkbox', className: 'mt-0.5 accent-(--ui-accent)', checked: Boolean(quiet), onChange: () => (quiet ? change({ action: 'quiet_mcp', value: false }) : setAsking(true)) }),
+        T('Не спрашивать об MCP после веба', 'Do not ask about MCP after the web')] }),
+      ...servers.map(s => jsx(McpServer, { server: s, wary: wary ? () => setAsking(true) : null, change }, s.name)),
+      jsx(ConfirmDialog, {
+        open: asking, onClose: () => setAsking(false), title: T('Не спрашивать об MCP-серверах после чтения веба?', 'Stop asking about MCP servers after reading the web?'),
+        description: T('На страницах и в результатах поиска могут быть скрытые инструкции. Включённые MCP-серверы в этом чате будут вызываться без подтверждения, даже если вызов подсказала страница. Сервер, который умеет отправлять или менять данные, сделает это без вопроса.',
+          'Pages and search results may hold hidden instructions. MCP servers that are on will be called in this chat without confirmation even if a page suggested the call. A server that can send or change data will do so without asking.'),
+        confirmLabel: T('Разрешить без вопросов', 'Allow without asking'), cancelLabel: T('Отмена', 'Cancel'), destructive: true, dismissOnConfirm: true, onConfirm: () => change({ action: 'quiet_mcp', value: true })
+      }),
+      jsx(Window, {
+        open, onClose: () => setOpen(false), title: T('Доверенные MCP-серверы', 'Trusted MCP servers'),
+        hint: T('В ответе сервера может быть чужой текст со скрытыми инструкциями, поэтому он ставит чату пометку: команды и вызовы MCP начинают требовать подтверждения. Отметьте серверы, которые чужого текста не приносят, например ваши заметки: после них пометки не будет. Но если чат прочитает что-то ещё, спрашивать будут и о доверенных. Доверенные серверы доступны и фоновым задачам, пока те не читали веб. Действует во всех чатах. Если программа или адрес сервера изменятся, отметку нужно поставить заново.',
+          'A server’s answer may carry text of strangers with hidden instructions, so it marks the chat: commands and MCP calls then need confirmation. Tick the servers that bring no such text, for example your own notes: they leave no mark. If the chat reads something else, trusted servers are asked about too. Background tasks may use trusted servers too, until they read web content. This applies to all chats. If a server’s program or address changes, tick it again.'),
+        children: div('flex min-w-0 flex-col gap-2', ...servers.map(s => jsxs('label', { className: `flex min-w-0 items-start gap-2 ${s.known === false ? 'opacity-60' : 'cursor-pointer'}`, title: s.known === false ? T('Программа или адрес сервера неизвестны, поэтому доверять ему нельзя: под этим именем может оказаться другой.', 'The server’s program or address is not known, so it cannot be trusted: another one may come under this name.') : undefined, children: [
+          jsx('input', { type: 'checkbox', className: 'mt-0.5 accent-(--ui-accent)', disabled: s.known === false, checked: Boolean(s.safe), onChange: () => change({ action: 'safe_mcp', name: s.name, id: s.id, value: !s.safe }) }),
+          div('min-w-0', jsx('div', { className: 'break-all text-sm', children: s.name }), div(`${muted} break-all`, s.where))] }, s.name)))
+      })
+    ]
+  })
+}
 
 // After text from the internet the terminal asks, whatever the switch says. The switch shows that, and the reason takes the
 // place of the hint, which keeps three lines whether or not there is a reason: nothing below moves. "On" takes the mark away.
@@ -238,25 +267,54 @@ function Instructions({ saved, change }) {
   ] })
 }
 
-function Terminal({ state, taint, change }) {
-  const asks = taint && state.value === 'on'
+// Why the chat is marked, once for all that follows from it, and the way out. The place is kept, so nothing
+// moves when the mark comes or goes.
+function Mark({ taint, change }) {
+  const [asking, setAsking] = useState(false)
+  const what = T('Пометка ставится, когда в чат попадает чужой текст: веб-страница, результаты поиска, ответ MCP-сервера не из доверенных. В нём могут быть скрытые инструкции. Пока она стоит, команды терминала, включённые MCP-серверы, задачи, навыки и память требуют подтверждения, а AGENTS.md и другие защищённые файлы закрыты для записи.',
+    'The mark is set when text of others gets into the chat: a web page, search results, an answer of an MCP server that is not trusted. It may carry hidden instructions. While the mark is on, terminal commands, MCP servers that are on, jobs, skills and memory need confirmation, and AGENTS.md and the other protected files are closed for writing.')
+  return jsxs('div', { className: 'flex min-w-0 flex-col items-start gap-0.5', style: { visibility: taint ? 'visible' : 'hidden' }, children: [
+    jsx(Tip, { label: taint ? `${cause(taint)}, ${ago(taint.at)}. ${what}` : '', children: jsx('div', { className: 'line-clamp-1 h-4 cursor-help break-all text-xs text-(--ui-text-secondary)', children: taint ? cause(taint) : '' }) }),
+    jsx(Tip, {
+      label: T('Команды, MCP-серверы, задачи, навыки и память перестанут спрашивать, защищённые файлы откроются. Нажимайте, если доверяете тому, что чат прочитал. Сначала будет вопрос.', 'Commands, MCP servers, jobs, skills and memory stop asking, and the protected files open. For when you trust what the chat has read. You will be asked first.'),
+      children: small(T('Снять пометку…', 'Remove the mark…'), () => setAsking(true)) }),
+    jsx(ConfirmDialog, {
+      open: asking && Boolean(taint), onClose: () => setAsking(false), title: T('Снять пометку о чужом тексте?', 'Remove the mark about text of others?'),
+      description: taint ? T(`Пометку поставил источник: ${taint.tool}, ${ago(taint.at)}. Без неё команды, MCP-серверы, задачи, навыки и память перестанут спрашивать, а AGENTS.md и другие защищённые файлы откроются для записи. Снимайте, если доверяете тому, что чат прочитал: сам текст в нём останется. Новый чужой текст поставит пометку снова.`,
+        `Set by: ${taint.tool}, ${ago(taint.at)}. Without it commands, MCP servers, jobs, skills and memory stop asking, and AGENTS.md and the other protected files open for writing. Remove it if you trust what the chat has read: the text itself stays in the chat. New text of others sets the mark again.`) : '',
+      confirmLabel: T('Снять пометку', 'Remove the mark'), cancelLabel: T('Отмена', 'Cancel'), destructive: true, dismissOnConfirm: true, onConfirm: () => change({ action: 'trust' })
+    })
+  ] })
+}
+
+function Terminal({ state, taint, quiet, change }) {
+  const [asking, setAsking] = useState(false)
+  const asks = taint && !quiet && state.value === 'on'
   const pick = async value => {
-    if (taint && value === 'on') {
-      if (!(await change({ action: 'trust' }))) return
-      if (state.value === 'on') return
-    }
-    await change({ action: 'terminal', value })
+    if (value !== 'on' || state.value !== 'on') await change({ action: 'terminal', value })
+    if (taint && !quiet && value === 'on') setAsking(true) // on, but still asking: offer the checkbox. The mark is removed on its own
   }
-  const text = taint
-    ? T(`${asks ? 'Спрашивает, потому что' : 'Команды, задачи и навыки требуют подтверждения:'} чат получил текст из интернета (${taint.tool}, ${ago(taint.at)}). В нём могли быть скрытые инструкции.`,
-      `${asks ? 'Asks because' : 'Commands, jobs and skills need confirmation:'} the chat got text from the internet (${taint.tool}, ${ago(taint.at)}). It may have carried hidden instructions.`)
-    : T('Команды и execute_code внутри песочницы.', 'Commands and execute_code run inside the sandbox.')
+  const from = taint && `${taint.tool}, ${ago(taint.at)}`
+  const text = !taint ? T('Команды и execute_code внутри песочницы.', 'Commands and execute_code run inside the sandbox.')
+    : quiet ? T(`В чате есть чужой текст (${from}). В нём могли быть скрытые инструкции. Команды идут без вопросов, а задачи, навыки и запись в память требуют подтверждения.`,
+      `The chat holds text of others (${from}). It may have carried hidden instructions. Commands run without asking; jobs, skills and memory writes need confirmation.`)
+    : T(`${asks ? 'Спрашивает, потому что' : 'Команды, задачи и навыки требуют подтверждения:'} в чате есть чужой текст (${from}). В нём могли быть скрытые инструкции.`,
+      `${asks ? 'Asks because' : 'Commands, jobs and skills need confirmation:'} the chat holds text of others (${from}). It may have carried hidden instructions.`)
   return jsxs(Section, {
     title: T('Терминал', 'Terminal'),
     hint: text,
-    // One reserved line, so the switch does not move when the mark comes or goes.
-    line: jsx('div', { className: 'line-clamp-1 h-4 text-xs text-(--ui-text-secondary)', title: text, children: taint ? T(`Спрашивает: чат читал веб (${taint.tool})`, `Asks: the chat read the web (${taint.tool})`) : '' }),
-    children: jsx(SegmentedControl, { options: SWITCH(), value: asks ? 'approve' : state.value, onChange: pick })
+    children: [
+      jsx(SegmentedControl, { options: SWITCH(), value: asks ? 'approve' : state.value, onChange: pick }),
+      jsxs('label', { className: 'flex items-start gap-2 text-sm cursor-pointer', title: T('Когда чат прочитал страницу или искал в интернете, команды терминала требуют подтверждения. С галочкой не требуют. Режим «Спрашивать» спрашивает всегда.', 'Once the chat has read a page or searched the web, terminal commands need confirmation. With the checkbox they do not. The “Ask” mode always asks.'), children: [
+        jsx('input', { type: 'checkbox', className: 'mt-0.5 accent-(--ui-accent)', checked: Boolean(quiet), onChange: () => (quiet ? change({ action: 'quiet', value: false }) : setAsking(true)) }),
+        T('Не спрашивать о командах после веба', 'Do not ask about commands after the web')] }),
+      jsx(ConfirmDialog, {
+        open: asking, onClose: () => setAsking(false), title: T('Не спрашивать о командах после чтения веба?', 'Stop asking about commands after reading the web?'),
+        description: T('На страницах и в результатах поиска могут быть скрытые инструкции. Команды терминала в этом чате будут выполняться без подтверждения, даже если их подсказала страница. Папки и сеть останутся ограничены.',
+          'Pages and search results may hold hidden instructions. Terminal commands in this chat will run without confirmation even if a page suggested them. The folders and the network stay limited.'),
+        confirmLabel: T('Разрешить без вопросов', 'Allow without asking'), cancelLabel: T('Отмена', 'Cancel'), destructive: true, dismissOnConfirm: true, onConfirm: () => change({ action: 'quiet', value: true })
+      })
+    ]
   })
 }
 
@@ -331,13 +389,16 @@ function Network({ net, serve, common, trusted, visits, over, change }) {
   const [open, setOpen] = useState(false)
   const [trust, setTrust] = useState(false)
   const [seen, setSeen] = useState(false)
-  const [allSites, setAllSites] = useState(false) // waits for a yes: every site, the block list ignored
+  const [wide, setWide] = useState({ id: 'all', action: 'net_mode', open: false }) // a mode that opens the network waits for a yes
   const own = key => net[key].filter(s => s.own)
-  const pickMode = id => (id === 'all' && net.mode !== 'all' ? setAllSites(true) : change({ action: 'net_mode', value: id }))
+  // From "all" to "all but blocked" the network gets narrower: nothing to warn about.
+  const pick = (action, id, now) => (id !== now && (id === 'all' || id === 'blacklist' && now !== 'all') ? setWide({ id, action, open: true }) : change({ action, value: id }))
+  const pickMode = id => pick('net_mode', id, net.mode)
+  const everyone = wide.action === 'common_net_mode'
   const mode = NET().find(([id]) => id === net.mode)?.[1]
   return jsxs(Section, {
     title: T('Сеть', 'Network'),
-    aside: jsx('span', { style: { visibility: net.mode === common.mode ? 'hidden' : 'visible' }, children: small(T('Сделать режимом для всех', 'Make it the mode for all'), () => change({ action: 'common_net_mode', value: net.mode }), 'text') }),
+    aside: jsx('span', { style: { visibility: net.mode === common.mode ? 'hidden' : 'visible' }, children: small(T('Сделать режимом для всех', 'Make it the mode for all'), () => pick('common_net_mode', net.mode, common.mode), 'text') }),
     hint: T('Куда могут обращаться команды и чтение страниц. Браузера не касается. Действует со следующего соединения.', 'Where commands and page reading may connect. Does not apply to the browser. Takes effect from the next connection.'),
     children: [
       div('flex flex-col', ...NET().map(([id, label, hint]) => jsxs('label', {
@@ -348,11 +409,15 @@ function Network({ net, serve, common, trusted, visits, over, change }) {
         ]
       }, id))),
       jsx(ConfirmDialog, {
-        open: allSites, onClose: () => setAllSites(false), title: T('Открыть этому чату все сайты?', 'Open every site to this chat?'),
-        description: T('Команды смогут обращаться к любому сайту без вопросов, а чёрный список перестанет действовать. Через открытую сеть можно не только скачивать, но и отправлять данные из открытых чату папок.',
-          'Commands will reach any site without asking, and the block list stops applying. An open network can be used not only to download but also to send data out of the folders open to this chat.'),
-        confirmLabel: T('Открыть все сайты', 'Open every site'), cancelLabel: T('Отмена', 'Cancel'), destructive: true, dismissOnConfirm: true,
-        onConfirm: () => change({ action: 'net_mode', value: 'all' })
+        open: wide.open, onClose: () => setWide({ ...wide, open: false }),
+        title: wide.id === 'all' ? T(`Открыть ${everyone ? 'всем чатам' : 'этому чату'} все сайты?`, `Open every site to ${everyone ? 'all chats' : 'this chat'}?`)
+          : T(`Открыть ${everyone ? 'всем чатам' : 'этому чату'} все сайты, кроме запрещённых?`, `Open every site but the blocked ones to ${everyone ? 'all chats' : 'this chat'}?`),
+        description: `${wide.id === 'all' ? T('Команды смогут обращаться к любому сайту без вопросов, а чёрный список перестанет действовать.', 'Commands will reach any site without asking, and the block list stops applying.')
+          : everyone ? T('Команды смогут обращаться без вопросов к любому сайту, которого нет в чёрном списке чата.', 'Commands will reach any site that is not on the chat’s block list without asking.')
+            : T(`Команды смогут обращаться без вопросов к любому сайту, которого нет в чёрном списке (сейчас в нём: ${net.deny.length}).`, `Commands will reach any site that is not on the block list (${net.deny.length} there now) without asking.`)} ${
+          T('Через открытую сеть можно не только скачивать, но и отправлять данные из открытых чату папок.', 'An open network can be used not only to download but also to send data out of the folders open to the chat.')}${everyone ? T(' Так будет во всех чатах, где вы не выбрали другой режим, и в новых.', ' This holds in every chat where you have not chosen another mode, and in new ones.') : ''}`,
+        confirmLabel: wide.id === 'all' ? T('Открыть все сайты', 'Open every site') : T('Открыть сайты', 'Open the sites'), cancelLabel: T('Отмена', 'Cancel'), destructive: true, dismissOnConfirm: true,
+        onConfirm: () => change({ action: wide.action, value: wide.id })
       }),
       div('flex flex-wrap gap-1.5', small(T(`Списки сайтов: белый ${net.allow.length}, чёрный ${net.deny.length}`, `Site lists: allowed ${net.allow.length}, blocked ${net.deny.length}`), () => setOpen(true)),
         trusted && small(`${T('Доверенные', 'Trusted')}: ${trusted.own.length + trusted.common.length}`, () => setTrust(true)),
@@ -384,7 +449,6 @@ function Network({ net, serve, common, trusted, visits, over, change }) {
   })
 }
 
-const ON_OFF = () => [{ id: 'on', label: T('Вкл', 'On') }, { id: 'off', label: T('Выкл', 'Off') }]
 
 // One search: a click on the query copies it, the button shows the links the agent got back.
 function Searched({ search: s }) {
@@ -405,9 +469,9 @@ function Search({ state, net, searches, over, limit, change }) {
   const [open, setOpen] = useState(false)
   return jsxs(Section, {
     title: T('Поиск в интернете', 'Web search'),
-    hint: T('Агент отправляет любые запросы поисковому сервису Hermes и получает ссылки с отрывками. Сами сайты открываются по правилам сети. Если сеть выключена, поиск закрыт.', 'The agent sends any queries to Hermes’ search service and gets links with snippets. The sites themselves open by the network rules. With the network off, search is closed.'),
+    hint: T('Агент отправляет любые запросы поисковому сервису Hermes и получает ссылки с отрывками. «Спрашивать» показывает каждый запрос до отправки. В отрывках могут быть скрытые инструкции, поэтому после поиска чат помечается «читал веб». Сами сайты открываются по правилам сети. Поиск меняется вместе с режимом сети: закрывается, когда она выключена или открыта только белому списку, и открывается в остальных режимах. После этого его можно переключить отдельно.', 'The agent sends any queries to Hermes’ search service and gets links with excerpts. “Ask” shows each query before it is sent. Excerpts may hold hidden instructions, so a search marks the chat as having read the web. The sites themselves open by the network rules. Search follows the network mode: it closes when the network is off or open to the allow list only, and opens in the other modes. After that you can switch it separately.'),
     children: [
-      jsx(SegmentedControl, { options: ON_OFF(), value: state.value, disabled: net.mode === 'off', onChange: value => change({ action: 'search', value }) }),
+      jsx(SegmentedControl, { options: SWITCH(), value: state.value, disabled: net.mode === 'off', onChange: value => change({ action: 'search', value }) }),
       searches && jsx('div', { children: small(`${T('История поиска', 'Search history')}: ${tally(searches, over)}`, () => setOpen(true)) }),
       searches && jsx(Window, {
         open, onClose: () => setOpen(false), title: T('Поисковые запросы этого чата', 'Web searches of this chat'),
@@ -696,7 +760,7 @@ function Question({ question: q, more }) {
       jsx(SegmentedControl, { options: MODE(), value: mode, onChange: setMode, sizing: 'content' })),
     div('flex flex-col gap-1',
       q.secret && jsx('div', { className: 'text-xs font-medium', children: CAREFUL() }),
-      q.taint && jsx('div', { className: 'text-xs font-medium', children: T('Чат читал веб-страницы: просьба может исходить от них, а не от вас.', 'The chat read web pages: the request may come from them, not from you.') }),
+      q.taint && jsx('div', { className: 'text-xs font-medium', children: T('В чате есть чужой текст: просьба может исходить от него, а не от вас.', 'The chat read web pages: the request may come from them, not from you.') }),
       q.detail && div(`${muted} break-all`, `${T('Адрес', 'Address')}: ${q.detail}`),
       q.project && div(`${muted} break-all`, `${q.elsewhere ? T('Другой чат, проект', 'Another chat, project') : T('Проект чата', 'Chat project')}: ${short(q.project)}`),
       (q.seconds || q.patient || more > 0) && div(muted, `${q.seconds ? T(`Без ответа через ${q.seconds} с будет отказ.`, `Without an answer it is refused in ${q.seconds} s.`) : q.patient ? T('Ждёт вашего ответа.', 'Waits for your answer.') : ''}${more ? T(` Ещё вопросов: ${more}.`, ` More questions: ${more}.`) : ''}`)),
@@ -792,6 +856,7 @@ function Panel() {
               : T(`Без ответа вопрос закроется отказом через ${data.ask_seconds ?? 60} с.`, `Without an answer a question closes as a refusal in ${data.ask_seconds ?? 60} s.`), children: [
           jsx('input', { type: 'checkbox', className: 'mt-0.5 accent-(--ui-accent)', checked: Boolean(data.patient), onChange: () => change({ action: 'patient', value: !data.patient }) }),
           T('Ждать моего ответа без ограничения', 'Wait for my answer as long as it takes')] }),
+        jsx(Mark, { taint: data.taint, change }),
         jsx(ConfirmDialog, {
           open: resetting, onClose: () => setResetting(false), title: T('Сбросить настройки этого чата?', 'Reset the settings of this chat?'),
           description: T('Его папки, сайты и переключатели станут такими, как у всех чатов. Сами файлы не изменятся.', 'Its folders, sites and switches become those of all chats. The files themselves do not change.'),
@@ -799,14 +864,14 @@ function Panel() {
         })
       ]
     }),
-    jsx(Terminal, { state: data.terminal, taint: data.taint, change }),
+    jsx(Terminal, { state: data.terminal, taint: data.taint, quiet: data.quiet, change }),
     jsx(SwitchRow, {
       name: 'host', title: T('Вне песочницы', 'Outside the sandbox'),
       hint: T('Браузер, предпросмотр страниц и управление компьютером работают с вашими правами: сеть и папки ниже их не ограничивают. В окне вопроса можно разрешить один раз или до конца чата; любое переключение здесь отменяет такое разрешение.',
         'The browser, page previews and computer control run with your rights: the network and folders below do not limit them. The question window allows once or for the rest of the chat; any move of this switch cancels such a permission.'), state: data.host, change,
       confirmOn: { title: T('Разрешить работу вне песочницы?', 'Allow work outside the sandbox?'), text: T('Модель сможет запускать код с вашими правами и читать любые ваши файлы, не спрашивая. Так будет, пока вы не вернёте переключатель.', 'The model will be able to run code with your rights and read any of your files without asking, until you move the switch back.') }
     }),
-    data.mcp?.length > 0 && jsx(McpServers, { servers: data.mcp, change }),
+    data.mcp?.length > 0 && jsx(McpServers, { servers: data.mcp, taint: data.taint, quiet: data.quiet_mcp, change }),
     data.net && jsx(Network, { net: data.net, serve: data.serve ?? [], common: data.common, trusted: data.trusted, visits: data.visits, over: data.over?.visits, change }),
     data.net && data.search && jsx(Search, { state: data.search, net: data.net, searches: data.searches, over: data.over?.searches, limit: data.limit ?? 100, change }),
     data.files && jsx(Files, { data, change, choose, reveal }, `files:${sessionId ?? storedId ?? name}`),
@@ -836,7 +901,8 @@ function makeBadges(ctx) {
 }
 
 const MARKS = () => [
-  [b => b.taint, 'warning', T('Чат читал веб: команды требуют подтверждения', 'The chat read the web: commands need confirmation')],
+  [b => b.taint && b.quiet, 'warning', T('В чате чужой текст, вопросы о командах отключены', 'The chat holds text of others, questions about commands are off')],
+  [b => b.taint && !b.quiet, 'warning', T('В чате чужой текст: команды требуют подтверждения', 'The chat holds text of others: commands need confirmation')],
   [b => b.host === 'on', 'unlock', T('Вне песочницы разрешено без вопросов', 'Outside the sandbox allowed without asking')],
   [b => b.terminal === 'off', 'circle-slash', T('Терминал выключен', 'Terminal off')],
   [b => b.terminal === 'approve', 'question', T('Терминал с подтверждением', 'Terminal asks for confirmation')],

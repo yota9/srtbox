@@ -168,6 +168,13 @@ def found(result: Any) -> dict:
     return {"found": len(links), "links": links[:LINKS]}
 
 
+def _only_error(result: Any) -> bool:
+    """An error that carries nothing else. One with results beside it (a service that failed halfway) brought text in."""
+    if "error" not in found(result):
+        return False
+    return not any(isinstance(v, (dict, list)) and v or k in ("answer", "content", "results") and v for k, v in json.loads(result).items() if k != "error")
+
+
 def make_web_gate(chats: Chats, active: Callable[[], bool], provider: Any):
     """Wraps the web tools; like the file gate it may wait for the user, which a hook may not."""
     def web_gate(tool_name: str = "", args: Any = None, next_call: Any = None, session_id: str = "", conversation_id: str = "", **_: Any):
@@ -186,6 +193,12 @@ def make_web_gate(chats: Chats, active: Callable[[], bool], provider: Any):
         started = time.time() - 1
         result = next_call(args)
         if tool_name in SEARCH_TOOLS and chat:
+            if not _only_error(result):  # refused or failed: it brought nothing in
+                try:
+                    chats.taint(chat, tool_name)
+                except Exception:
+                    logger.exception("srtbox: could not mark %s after a search", chat)
+                    return json.dumps({"error": "[srtbox] could not mark this chat as having read web content, so the results are not shown"})
             try:
                 query = args.get("query") if isinstance(args, dict) else None
                 provider.searches.add(chat, "search", " ".join(query.split())[:500] if isinstance(query, str) else "", tool_name, found(result))
@@ -239,7 +252,7 @@ def make_web_gate(chats: Chats, active: Callable[[], bool], provider: Any):
         """Why the call may not go out, or None."""
         if tool_name in SEARCH_TOOLS:
             # One service, whatever is asked: there are no sites to choose between, so this is a switch and not a list.
-            return None if chats.search(chat, chats.effective(chat, provider.settings()).net["mode"]) == "on" else (
+            return None if chats.search(chat, chats.effective(chat, provider.settings()).net["mode"]) != "off" else (
                 "web search is off in this chat. Only the user can turn it on, in the Permissions panel or with /sandbox search on")
         wanted = _wanted(tool_name, args) if isinstance(args, dict) else None
         if wanted is None:

@@ -64,6 +64,140 @@ test('opened files: only made and changed ones on request', async () => {
   assert.ok(!rows().includes('README.md'), 'a file only read is hidden')
 })
 
+const section = (p, title) => [...p.w.document.querySelectorAll('section')].find(s => s.textContent.startsWith(title))
+const box = (p, title, i = 0) => section(p, title).querySelectorAll('input')[i]
+// The first On/Ask/Off switch of a section.
+const shown = (p, title) => section(p, title).querySelector('button[aria-pressed=true]').textContent
+const turns = async (p, title, to) => {
+  for (let i = 0; i < 60 && shown(p, title) !== to; i++) await new Promise(r => setTimeout(r, 50))
+  assert.equal(shown(p, title), to)
+}
+
+test('commands after web content: a checkbox that warns before it is set', async () => {
+  const p = await pane()
+  assert.equal(shown(p, 'Терминал'), 'Спрашивать')
+  box(p, 'Терминал').click()
+  await p.until('Не спрашивать о командах после чтения веба?')
+  assert.deepEqual(p.calls('quiet'), [], 'nothing changes before the answer')
+  await p.click('Отмена')
+  assert.deepEqual(p.calls('quiet'), [])
+  box(p, 'Терминал').click()
+  await p.until('Не спрашивать о командах после чтения веба?')
+  await p.click('Разрешить без вопросов')
+  await turns(p, 'Терминал', 'Вкл')
+  box(p, 'Терминал').click()
+  await turns(p, 'Терминал', 'Спрашивать')
+  assert.deepEqual(p.calls('quiet').map(c => c[1].value), [true, false], 'clearing it needs no answer')
+})
+
+test('network: a warning before the modes that open it, and search follows', async () => {
+  const p = await pane()
+  const mode = label => [...section(p, 'Сеть').querySelectorAll('label')].find(l => l.textContent === label).querySelector('input').click()
+  const modes = () => p.calls('net_mode').map(c => c[1].value)
+  mode('Все, кроме запрещённых')
+  await p.until('Открыть этому чату все сайты, кроме запрещённых?')
+  assert.deepEqual(modes(), [])
+  await p.click('Открыть сайты')
+  mode('Все сайты')
+  await p.until('Открыть этому чату все сайты?')
+  await p.click('Открыть все сайты')
+  assert.deepEqual(modes(), ['blacklist', 'all'])
+  mode('Все, кроме запрещённых')
+  await p.until('Сеть')
+  assert.deepEqual(modes(), ['blacklist', 'all', 'blacklist'], 'narrower than before: no warning')
+  assert.deepEqual([...section(p, 'Поиск в интернете').querySelectorAll('button')].slice(0, 3).map(b => b.textContent), ['Вкл', 'Спрашивать', 'Выкл'])
+})
+
+test('network: opening it to all chats warns too', async () => {
+  const p = await pane()
+  const mode = label => [...section(p, 'Сеть').querySelectorAll('label')].find(l => l.textContent === label).querySelector('input').click()
+  const forAll = () => [...section(p, 'Сеть').querySelectorAll('button')].find(b => b.textContent === 'Сделать режимом для всех') // MCP servers have one too
+  const shared = () => p.calls('common_net_mode').map(c => c[1].value)
+  mode('Все сайты')
+  await p.until('Открыть этому чату все сайты?')
+  await p.click('Открыть все сайты')
+  forAll().click()
+  await p.until('Открыть всем чатам все сайты?')
+  assert.deepEqual(shared(), [], 'nothing changes before the answer')
+  await p.click('Отмена')
+  assert.deepEqual(shared(), [])
+  forAll().click()
+  await p.until('Открыть всем чатам все сайты?')
+  await p.click('Открыть все сайты')
+  assert.deepEqual(shared(), ['all'])
+  assert.deepEqual(p.calls('net_mode').map(c => c[1].value), ['all'], 'the chat itself is not changed again')
+})
+
+test('safe MCP servers: a list in a window', async () => {
+  const p = await pane()
+  await p.click('Доверенные: 1 из 2')
+  await p.until('Доверенные MCP-серверы')
+  const boxes = () => [...p.w.document.querySelectorAll('[role=dialog] input[type=checkbox]')]
+  assert.deepEqual(boxes().map(b => b.checked), [true, false])
+  boxes()[1].click()
+  await p.until('Доверенные: 2 из 2')
+  boxes()[0].click()
+  await p.until('Доверенные: 1 из 2')
+  assert.deepEqual(p.calls('safe_mcp').map(c => [c[1].name, c[1].id, c[1].value]), [['docs-search', 'b', true], ['notes', 'a', false]])
+  p.w.S.mcp[0].known = false
+  boxes()[1].click()
+  await p.until('Доверенные: 0 из 2')
+  assert.deepEqual(boxes().map(b => b.disabled), [true, false], 'a server nobody knows the address of')
+})
+
+test('MCP after web content: asks, and a checkbox stops that', async () => {
+  const p = await pane()
+  const mcp = () => section(p, 'MCP-серверы')
+  const on = () => [...mcp().querySelectorAll('button')].filter(b => b.textContent === 'Вкл')[0]
+  assert.equal(shown(p, 'MCP-серверы'), 'Спрашивать')
+  on().click() // it is on already: the click means "without asking"
+  await p.until('Не спрашивать об MCP-серверах после чтения веба?')
+  await p.click('Отмена')
+  assert.deepEqual([p.calls('quiet_mcp'), p.calls('mcp'), p.calls('trust')], [[], [], []])
+  box(p, 'MCP-серверы').click()
+  await p.until('Не спрашивать об MCP-серверах после чтения веба?')
+  await p.click('Разрешить без вопросов')
+  await turns(p, 'MCP-серверы', 'Вкл')
+  box(p, 'MCP-серверы').click()
+  await turns(p, 'MCP-серверы', 'Спрашивать')
+  assert.deepEqual(p.calls('quiet_mcp').map(c => c[1].value), [true, false])
+  assert.deepEqual(p.calls('quiet'), [])
+})
+
+test('the mark is removed only by its own button', async () => {
+  const p = await pane()
+  assert.ok(section(p, 'Этот чат').textContent.includes('Чат читал веб: terminal → wttr.in'))
+  assert.equal(p.text().split('terminal → wttr.in').length, 2, 'the reason stands in one place')
+  const button = text => [...section(p, 'Терминал').querySelectorAll('button')].find(b => b.textContent === text)
+  button('Вкл').click() // on, but asking after web content
+  await p.until('Не спрашивать о командах после чтения веба?')
+  await p.click('Отмена')
+  assert.deepEqual([p.calls('trust'), p.calls('quiet')], [[], []])
+  await p.click('Снять пометку…')
+  await p.until('Снять пометку о чужом тексте?')
+  assert.deepEqual(p.calls('trust'), [], 'nothing before the answer')
+  await p.click('Снять пометку')
+  await turns(p, 'Терминал', 'Вкл')
+  await turns(p, 'MCP-серверы', 'Вкл')
+  assert.equal(p.calls('trust').length, 1)
+  const gone = [...section(p, 'Этот чат').querySelectorAll('button')].find(b => b.textContent === 'Снять пометку…')
+  assert.equal(gone.closest('div[style]').style.visibility, 'hidden', 'its place is kept')
+})
+
+test('text of an MCP server is not called the web', async () => {
+  const p = await pane()
+  p.w.S.taint = { tool: 'MCP notes', at: Date.now() / 1000 }
+  box(p, 'Этот чат').click() // any change brings the new state
+  await p.until('Чужой текст: MCP notes')
+  assert.ok(!p.text().includes('Чат читал веб'))
+})
+
+test('web search: On, Ask, Off', async () => {
+  const p = await pane()
+  for (const text of ['Спрашивать', 'Вкл', 'Выкл']) { [...section(p, 'Поиск в интернете').querySelectorAll('button')].find(b => b.textContent === text).click(); await p.until('Поиск в интернете') }
+  assert.deepEqual(p.calls('search').map(c => c[1].value), ['approve', 'on', 'off'])
+})
+
 test('search history: queries, the links each one found, clearing', async () => {
   const p = await pane()
   await p.click('История поиска: 3')

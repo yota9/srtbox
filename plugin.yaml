@@ -1,16 +1,18 @@
 name: srtbox
-version: 0.43.0
+version: 0.44.1
 manifest_version: 2
 api_version: 1
 kind: backend
 description: >-
-  Version 0.43.0. Runs every terminal, execute_code and file-tool command of a Hermes chat inside Anthropic's sandbox-runtime
+  Version 0.44.1. Runs every terminal, execute_code and file-tool command of a Hermes chat inside Anthropic's sandbox-runtime
   on macOS. The home directory is hidden, only granted folders are visible, and a new site stays closed until you allow it.
 author: yota9
 license: MIT
 tags: [security, sandbox, macos, terminal]
 requires_hermes: ">=1.0.3"
 provides_hooks:
+  - on_tool_start
+  - post_tool_call
   - pre_tool_call
   - pre_llm_call
   - transform_terminal_output
@@ -70,7 +72,7 @@ config_schema:
     type: str
     default: "on"
     label: "Web search in new chats"
-    description: "on or off. With the network off search is always closed; in whitelist mode it is off until you turn it on in the chat."
+    description: "on — on, approve — ask before each search, off — off. Results mark the chat as having read web content. With the network off search is always closed; in whitelist mode it is off until you turn it on in the chat."
   ask_seconds:
     type: int
     default: 60
@@ -85,7 +87,7 @@ config_schema:
     type: list
     default: []
     label: "More tools that bring in text of others"
-    description: "Added to the built-in list at the end of this page. For example an MCP server whose answers come from strangers: mcp__name__*, or another plugin's tool. After such a tool the chat is marked as having read web content."
+    description: "Added to the built-in list at the end of this page. For example another plugin's tool. MCP servers mark the chat by themselves unless you put them in the Trusted list of the pane. After such a tool the chat is marked as having read web content."
   known_tools:
     type: list
     default: []
@@ -118,7 +120,7 @@ config_schema:
     choices: ["built in"]
     default: "built in"
     label: "Built in: ask after web content"
-    description: "cronjob_manage, manage_catalog, manage_connections, memory, skill_manage. They leave something later chats or jobs use. Once the chat has read web content, they need confirmation."
+    description: "cronjob_manage, kanban_attach, kanban_attach_url, kanban_block, kanban_comment, kanban_complete, kanban_create, kanban_heartbeat, kanban_request_changes, kanban_request_review, kanban_schedule, manage_catalog, manage_connections, memory, skill_manage. They leave something later chats or jobs use. Once the chat has read web content, they need confirmation."
   built_in_beyond:
     type: str
     choices: ["built in"]
@@ -130,19 +132,19 @@ config_schema:
     choices: ["built in"]
     default: "built in"
     label: "Built in: web search"
-    description: "web_search, x_search. The Web search switch in the pane decides."
+    description: "web_search, x_search. The Web search switch in the pane decides: On, Ask before each search, Off. The results mark the chat as having read web content."
   built_in_web:
     type: str
     choices: ["built in"]
     default: "built in"
     label: "Built in: bring in text of others"
-    description: "web_extract, browser_*, desktop_preview, drive_preview, vision_analyze, video_analyze, x_search, discord, a2a_call, a2a_orchestrate, a2a_history. They mark the chat as having read web content. Those that fetch an address are checked against the chat's network mode first. Add more above."
+    description: "web_extract, browser_*, desktop_preview, drive_preview, vision_analyze, video_analyze, web_search, x_search, discord, a2a_call, a2a_orchestrate, a2a_history. They mark the chat as having read web content. Those that fetch an address are checked against the chat's network mode first. Add more above."
   built_in_known:
     type: str
     choices: ["built in"]
     default: "built in"
     label: "Built in: harmless"
-    description: "a2a_discover, a2a_list, annotate_preview, clarify, close_terminal, delegate_task, desktop_project, discord_admin, focus_pane, gui_tour, image_generate, kanban_*, process_manage, react_to_message, read_window_below, set_theme, setup_beat, show_tip, skill_view, skills_list, text_to_speech, todo_list, tool_call, tool_describe, tool_search, video_generate, web_search, xai_video_edit, xai_video_extend. They neither mark the chat nor ask. Add more above."
+    description: "a2a_discover, a2a_list, annotate_preview, clarify, close_terminal, delegate_task, desktop_project, discord_admin, focus_pane, gui_tour, image_generate, kanban_*, process_manage, react_to_message, read_window_below, set_theme, setup_beat, show_tip, skill_view, skills_list, text_to_speech, todo_list, tool_call, tool_describe, tool_search, video_generate, xai_video_edit, xai_video_extend. They neither mark the chat nor ask. Add more above."
   built_in_guarded:
     type: str
     choices: ["built in"]

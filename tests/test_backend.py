@@ -176,17 +176,24 @@ class Network(Chat):
     def test_bad_settings_refuse_commands(self):
         for bad in ({"network_mode": "open"}, {"network_mode": "whitelist", "allow_domains": ["*"]}, {"write_paths": ["~"]}, {"read_paths": ["~/.hermes"]}, {"read_paths": "x"}, {"network_mode": "all", "deny_domains": ["exa mple.com"]}, {"network_mode": "whitelist", "allow_domains": ["127.0.0.1"]}):
             SETTINGS.clear(); SETTINGS.update(**bad); r = self.sh("echo ran"); self.assertNotIn("\nran", "\n" + r["output"], bad); self.assertNotEqual(r["exit_code"], 0, bad)
+    def left_of(self, broker, secs=8):
+        """What still runs in the broker's process group, srt's `log stream` included."""
+        end = time.time() + secs
+        while (left := subprocess.run(["pgrep", "-l", "-g", str(broker._proc.pid)], capture_output=True, text=True).stdout) and time.time() < end: time.sleep(.2)
+        return left
     def test_a_silent_broker_is_replaced(self):
         import signal
         SETTINGS.update(network_mode="all"); self.ok("true"); broker = self.env()._broker; os.kill(broker._proc.pid, signal.SIGSTOP)
         try:
             r = self.sh("echo first"); self.assertNotEqual(r["exit_code"], 0); self.assertIn("starts anew", r["output"] + str(r.get("error")))
             self.assertIn("again", self.ok("echo again")); self.assertIsNot(self.env()._broker, broker)
+            self.assertEqual(self.left_of(broker), "", "the log reader goes with a broker that had to be killed")
         finally:
             try: os.kill(broker._proc.pid, signal.SIGKILL)
             except OSError: pass
     def test_broker_death_is_survived(self):
-        SETTINGS.update(network_mode="all"); self.ok("export KEEP=1"); self.env()._broker._proc.kill(); time.sleep(.5)
+        SETTINGS.update(network_mode="all"); self.ok("export KEEP=1"); broker = self.env()._broker; self.assertIn("log", self.left_of(broker, 0)); broker._proc.kill()
+        self.assertEqual(self.left_of(broker), "", "with no command after it either"); time.sleep(.5)
         self.assertIn("k=1", self.ok("echo k=$KEEP")); self.assertEqual(self.curl("https://github.com")["exit_code"], 0)
 
 

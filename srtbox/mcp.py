@@ -1,7 +1,8 @@
 """Which MCP server a call goes to.
 
 A server is shared by all chats, so a chat's rights cannot apply to it; a chat only decides whether the agent may call it.
-About every server the user is asked until they choose otherwise, for a chat or for all. Whether it runs in a sandbox of its own
+A server the user set up in Hermes may be called unless they choose otherwise, for a chat or for all; one that comes with a
+project is asked about, since its .mcp.json arrives with somebody's repository. Whether it runs in a sandbox of its own
 (broker/bin/srt-mcp) is not told: a program in between hides that, and then we would say something false."""
 from __future__ import annotations
 
@@ -60,19 +61,25 @@ class Server:
     name: str
     id: str  # changes with the server's settings, so that a choice made for one program does not cover another
     where: str
+    known: bool = False  # its settings were found, so another program under its name would have another id
+    ours: bool = False  # set up in Hermes by the user, and no project puts another one under that name
 
 
 class Servers:
     def __init__(self, folder_of: Callable[[str], str | None]):
         self._folder_of = folder_of
 
-    def _server(self, name: str, entries: Iterable[Any]) -> Server:
+    def _server(self, name: str, entries: Iterable[Any], ours: bool = False) -> Server:
         found: list[Any] = []
         for entry in entries:
             if entry is not None and entry not in found:
                 found.append(entry)
         key = hashlib.sha256(json.dumps([name, found], sort_keys=True, default=str).encode()).hexdigest()[:16]
-        return Server(name, key, T(" или ", " or ").join(map(_where, found)) or T("адрес неизвестен", "address unknown"))
+        return Server(name, key, T(" или ", " or ").join(map(_where, found)) or T("адрес неизвестен", "address unknown"), bool(found), ours)
+
+    def _either(self, name: str, project: dict, configured: dict) -> Server:
+        mine, theirs = configured.get(name), project.get(name)
+        return self._server(name, [theirs, mine], mine is not None and theirs in (None, mine))
 
     def _project(self, session_id: str) -> dict:
         try:
@@ -91,8 +98,7 @@ class Servers:
         toolset = getattr(registry.get_entry(tool), "toolset", None) or ""
         if not toolset.startswith("mcp-"):
             return []
-        name = toolset[4:]
-        return [self._server(name, [self._project(session_id).get(name), _configured().get(name)])]
+        return [self._either(toolset[4:], self._project(session_id), _configured())]
 
     def all(self, session_id: str) -> list[tuple[Server, bool]]:
         """Every server a chat can meet, and whether it is connected now."""
@@ -101,4 +107,4 @@ class Servers:
         status = {s["name"]: s["status"] for s in get_mcp_status()}
         live = {n for n, s in status.items() if s in ("connected", "lazy")} | set(get_registered_mcp_server_names())
         names = [n for n in configured if status.get(n) != "disabled"] + sorted(live - set(configured))
-        return [(self._server(n, [project.get(n), configured.get(n)]), n in live) for n in names]
+        return [(self._either(n, project, configured), n in live) for n in names]

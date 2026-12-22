@@ -5,7 +5,9 @@ import functools
 import hashlib
 import json
 import os
+import re
 import shlex
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -13,8 +15,8 @@ import logging
 
 from . import audit
 from .lang import T
-from .catalog import BEYOND_TOOLS, FILE_TOOLS, HOST_TOOLS, LASTING_TOOLS, SHELL_TOOLS
-from .chats import Chats, strict_chat
+from .catalog import BEYOND_TOOLS, CARD_TOOLS, FILE_TOOLS, HOST_TOOLS, LASTING_TOOLS, SEARCH_TOOLS, SHELL_TOOLS
+from .chats import Chats, cause, own_card
 from .mcp import PROJECT_TOOL, Servers
 from .staged import copy_of, hermes_note
 from .policy import PolicyError, real
@@ -36,6 +38,18 @@ def approvals_bypassed() -> bool:
         return True
 
 
+def answered_by_a_setting() -> bool:
+    """True when nobody is there to answer (a cron run, `chat -q`, a webhook) and Hermes' settings say yes instead of a person:
+    approvals.cron_mode, single_query_mode or unattended_mode set to approve."""
+    try:
+        from approval import gate
+        scan = getattr(gate, "_unattended_scan", None)  # not in every version; without it Hermes has no such answer
+        contexts, denial = scan() if scan else ([], None)
+        return bool(contexts) and denial is None
+    except Exception:
+        return True
+
+
 def _what(tool: str, args: dict) -> str:
     text = next((args[k] for k in ("command", "code") if isinstance(args.get(k), str)), None)
     if text is None:
@@ -43,11 +57,20 @@ def _what(tool: str, args: dict) -> str:
     return f"{tool}: {text if len(text) <= 600 else text[:600] + ' … (cut)'}"
 
 
+def _hidden(taint: dict) -> str:
+    why = cause(taint)
+    return why[0].upper() + why[1:] + T(": там могли быть скрытые инструкции", ", which may carry hidden instructions")
+
+
 def make_hook(chats: Chats, active: Callable[[], bool], writable: Callable[[str, Path], bool], servers: Servers):
     def block(message: str) -> dict:
         return {"action": "block", "message": f"[srtbox] {message}"}
 
-    def ask(tool: str, args: dict, why: str, rule: str, way_out: str) -> dict:
+    def ask(tool: str, args: dict, why: str, rule: str, way_out: str, person: bool = True) -> dict:
+        """person: only a person may answer. Not so for the terminal's own Ask mode: the commands stay in the sandbox, and that
+        setting of Hermes is the user's word for runs without them."""
+        if person and answered_by_a_setting():
+            return block(f"{why}. This run has nobody to answer, and Hermes is set to approve such questions by itself, so nobody can confirm this call. {way_out}")
         if approvals_bypassed():
             # Hermes would wave this through without a person, which is exactly what must not happen here.
             return block(f"{why}. Approvals are switched off in Hermes, so nobody can confirm this call. {way_out}")
@@ -76,7 +99,7 @@ def make_hook(chats: Chats, active: Callable[[], bool], writable: Callable[[str,
             if mode == "off":
                 return block("The terminal is off in this chat. Only the user can turn it on: /sandbox terminal on.")
             if mode == "approve":
-                decision = ask(tool_name, args, T("Терминал этого чата требует подтверждения", "This chat's terminal needs your confirmation"), exact, "The user can run /sandbox terminal on.")
+                decision = ask(tool_name, args, T("Терминал этого чата требует подтверждения", "This chat's terminal needs your confirmation"), exact, "The user can run /sandbox terminal on.", person=bool(chats.get(chat)["taint"]))
         elif new or tool_name in HOST_TOOLS and not (tool_name == "desktop_preview" and args.get("action") in ("read", "close")):
             # "For this session" and "always" in Hermes' window mean this tool in this chat, until the switch is moved.
             # Answering for one exact call would be pointless: the next click or script is always a different one.
@@ -95,17 +118,23 @@ def make_hook(chats: Chats, active: Callable[[], bool], writable: Callable[[str,
             modes = {s.name: chats.mcp(chat, s) for s in reached}
             if shut := [n for n, mode in modes.items() if mode == "off"]:
                 return block(f"The MCP server {', '.join(shut)} is off in this chat. Do not look for a way around; only the user can turn it on: /sandbox mcp {shlex.quote(shut[0])} on.")
-            if asked := [s for s in reached if modes[s.name] == "approve"]:
+            if asked := [s for s in reached if chats.mcp_asks(chat, s)]:
+                web = chats.get(chat)["taint"] if any(modes[s.name] == "on" for s in asked) else None
+                why = _hidden(web) + ". " if web else ""
                 which = ", ".join(T(f"«{s.name}» ({s.where})", f"“{s.name}” ({s.where})") for s in asked)
                 many = len(asked) > 1
-                decision = ask(tool_name, args, T(
+                decision = ask(tool_name, args, why + T(
                     f"MCP-{'серверы' if many else 'сервер'} {which}. Сеть и папки чата на {'них' if many else 'него'} не действуют. Синяя кнопка разрешит один раз. Варианты из списка разрешат "
                     "сервер целиком, но только в этом чате: первый — до перезапуска Hermes, второй — насовсем",
                     f"MCP {'servers' if many else 'server'} {which}. The chat's network and folders do not apply to {'them' if many else 'it'}. The blue button allows it once. The options in the list allow "
                     "the server as a whole, but only in this chat: the first until Hermes restarts, the second for good"),
-                               f"{tag}:mcp:" + ",".join(f"{s.id}:{chats.mcp_seq(chat, s)}" for s in asked), f"The user can run /sandbox mcp {shlex.quote(asked[0].name)} on.")
+                               f"{tag}:mcp:" + ",".join(f"{s.id}:{chats.mcp_seq(chat, s)}" for s in asked), "The user can run /sandbox trust." if web else f"The user can run /sandbox mcp {shlex.quote(asked[0].name)} on.")
+        elif tool_name in SEARCH_TOOLS and chats.search_asks(chat):
+            decision = ask(tool_name, args, T("Агент хочет искать в интернете: запрос уйдёт поисковому сервису. Синяя кнопка разрешит один раз. Варианты из списка разрешат поиск в этом чате: первый — до перезапуска Hermes, второй — насовсем",
+                                              "The agent wants to search the web: the query goes to the search service. The blue button allows it once. The options in the list allow searches in this chat: the first until Hermes restarts, the second for good"),
+                           f"{tag}:{tool_name}:{chats.get(chat)['search_seq']}", "The user can run /sandbox search on.")
         elif tool_name in BEYOND_TOOLS:
-            if strict_chat(chat):
+            if chats.strict(chat):
                 return block(f"{tool_name} is off for background tasks and chats from outside this computer: it reads beyond this chat's rights.")
             what = {"session_search": T("Поиск по другим чатам: в них может быть то, что этому чату не открыто", "Search in other chats: they may hold what this chat may not open"),
                     "read_terminal": T("Чтение вашей панели терминала: там могут быть ключи и вывод ваших команд", "Reading your terminal pane: it may show keys and the output of your commands")}[tool_name]
@@ -121,15 +150,85 @@ def make_hook(chats: Chats, active: Callable[[], bool], writable: Callable[[str,
         if decision is None and tool_name in SHELL_TOOLS | LASTING_TOOLS:
             # Not the host tools: the user lets those in by the switch, and the browser itself brings web content each time.
             data = chats.get(chat)
-            if data["taint"]:
-                decision = ask(tool_name, args, T(f"Чат читал веб ({data['taint']['tool']}): там могли быть скрытые инструкции", f"This chat has read web content ({data['taint']['tool']}), which may carry hidden instructions"),
+            if data["taint"] and tool_name in CARD_TOOLS and (card := own_card()):
+                chats.mark_card(card)
+            elif data["taint"] and not (tool_name in SHELL_TOOLS and data.get("quiet")):
+                decision = ask(tool_name, args, _hidden(data["taint"]),
                                f"{tag}:web{data['taint_seq']}", "The user can run /sandbox trust.")
-        if (new or chats.is_web_tool(tool_name, args)) and (decision is None or decision["action"] != "block"):
-            # Marked before it runs: an after-the-fact hook may be skipped when it is slow.
+        if (new or chats.is_web_tool(tool_name, args) and tool_name not in SEARCH_TOOLS) and (decision is None or decision["action"] != "block"):
+            # Marked before it runs: an after-the-fact hook may be skipped when it is slow. A search is marked by web.web_gate,
+            # which knows whether it brought anything: the user may refuse it.
             chats.taint(chat, tool_name)
         return decision
 
     return pre_tool_call
+
+
+def make_mcp_marks(chats: Chats, active: Callable[[], bool], servers: Servers):
+    """What an MCP server answers may be text of strangers, and nobody can tell from outside, so a call to one marks the chat
+    unless the user called the server safe. Returns two hooks and a middleware. The first hook is told of a call that was
+    allowed and starts now. The middleware covers a start that Hermes did not tell of: then every answer marks the chat, an
+    error text of the server too, except a refusal, which Hermes reports to the second hook."""
+    refused: deque = deque(maxlen=200)
+
+    def on_call_end(tool_name: str = "", status: str = "", session_id: str = "", turn_id: str = "", tool_call_id: str = "", **_: Any) -> None:
+        if status == "blocked" and tool_call_id and (tool_name.startswith("mcp_") or tool_name == PROJECT_TOOL):
+            refused.append((session_id, turn_id, tool_call_id))
+
+    def unsafe(tool_name: str, args: Any, session_id: str, chat: str) -> str | None:
+        if not tool_name.startswith("mcp_") and tool_name != PROJECT_TOOL:
+            return None
+        names = [s.name for s in servers.called(tool_name, args if isinstance(args, dict) else {}, session_id or chat) if not chats.mcp_safe(s)]
+        return f"MCP {', '.join(names)}" if names else None
+
+    def on_tool_start(tool_name: str = "", args: Any = None, session_id: str = "", conversation_id: str = "", **_: Any) -> None:
+        if active():
+            chat = chats.note(session_id or "", conversation_id or "")
+            if label := unsafe(tool_name, args, session_id, chat):
+                chats.taint(chat, label)
+
+    def mcp_gate(tool_name: str = "", args: Any = None, next_call: Any = None, session_id: str = "", conversation_id: str = "",
+                 turn_id: str = "", tool_call_id: str = "", **_: Any):
+        if not tool_name.startswith("mcp_") and tool_name != PROJECT_TOOL or not active():
+            return next_call(args)
+        chat = chats.note(session_id or "", conversation_id or "")
+        label, before = unsafe(tool_name, args, session_id, chat), chats.get(chat)["taint_seq"]
+        result = next_call(args)
+        if label and chats.get(chat)["taint_seq"] == before and (session_id, turn_id, tool_call_id) not in refused:
+            try:
+                chats.taint(chat, label)
+            except Exception:
+                logger.exception("srtbox: could not mark %s after %s", chat, tool_name)
+                return json.dumps({"error": "[srtbox] could not mark this chat as having read web content, so the answer is not shown"})
+        return result
+    return on_tool_start, on_call_end, mcp_gate
+
+
+def make_card_marks(chats: Chats, active: Callable[[], bool]):
+    """A chat that is given words from a marked kanban card gets the mark as well: from kanban_show (which also quotes other
+    cards) or in Hermes' message that a card is done. Returns a middleware and a pre_llm_call hook."""
+    def mark(chat: str, text: Any) -> None:
+        for card in dict.fromkeys(re.findall(r"t_[0-9a-f]{8}", text)) if isinstance(text, str) else ():
+            if chats.card_marked(card):
+                chats.taint(chat, f"kanban {card}")
+                return
+
+    def card_gate(tool_name: str = "", args: Any = None, next_call: Any = None, session_id: str = "", conversation_id: str = "", **_: Any):
+        if tool_name != "kanban_show" or not active():
+            return next_call(args)
+        chat = chats.note(session_id or "", conversation_id or "")
+        result = next_call(args)
+        try:
+            mark(chat, result)
+        except Exception:
+            logger.exception("srtbox: could not mark %s after %s", chat, tool_name)
+            return json.dumps({"error": "[srtbox] could not check whether this card holds web content, so it is not shown"})
+        return result
+
+    def pre_llm_call(user_message: Any = "", session_id: str = "", **_: Any) -> None:
+        if session_id and active():
+            mark(chats.resolve(session_id), user_message)
+    return card_gate, pre_llm_call
 
 
 def _job_folder(args: dict, chat: str, writable: Callable[[str, Path], bool]) -> str | None:

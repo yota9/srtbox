@@ -165,8 +165,9 @@ test('an unanswered question is denied after the timeout, and when Hermes discon
 })
 test('parent death, idling and shutdown end the broker; network then stays closed', async () => {
   const c = await Client.start(); await c.net('all')
-  const loop = c.run('for i in 1 2 3 4 5; do curl -s -m 4 -o /dev/null -w "%{http_code} " https://github.com; sleep 1; done'); await sleep(1500)
-  c.proc.stdin.end(); await c.exited; assert.ok(!existsSync(c.sock)); assert.match((await loop).out, /^200 .*000$/); rmSync(c.dir, { recursive: true, force: true })
+  const first = await c.curl('https://github.com') // open while the broker lives, however long the site takes to answer
+  const loop = c.run('for i in 1 2 3 4 5; do curl -s -m 4 -o /dev/null -w "%{http_code} " https://github.com; sleep 1; done'); await sleep(500)
+  c.proc.stdin.end(); await c.exited; assert.ok(!existsSync(c.sock)); assert.equal(first.out, '200'); assert.match((await loop).out, /000$/); rmSync(c.dir, { recursive: true, force: true })
   const i = await Client.start(['--idle-minutes', '0.02']); await i.exited; assert.match(i.stderr, /idle/); rmSync(i.dir, { recursive: true, force: true })
   const s = await Client.start(); assert.ok((await s.call('shutdown')).ok); await s.exited; rmSync(s.dir, { recursive: true, force: true })
 })

@@ -243,6 +243,14 @@ def _plugin_code(hermes: tuple[Path, ...]) -> tuple[Path, ...]:
     return tuple(p for p in dict.fromkeys(found) if p.exists())
 
 
+def common_net_mode(get_config: Callable[..., Any]) -> str:
+    mode = get_config("network_mode", None)
+    mode = "off" if mode is False else mode or "manual"  # YAML reads a bare `off` as false
+    if mode not in NET_MODES:
+        raise PolicyError(f"network_mode must be one of {', '.join(NET_MODES)}")
+    return mode
+
+
 def load_policy(get_config: Callable[..., Any], hermes_home: Path) -> Policy:
     home = real(Path.home())
     # A profile's home may lie inside ~/.hermes or outside the home folder altogether: hide both.
@@ -259,11 +267,7 @@ def load_policy(get_config: Callable[..., Any], hermes_home: Path) -> Policy:
     def paths(key: str) -> tuple[Path, ...]:
         return tuple(dict.fromkeys(check_path(key, raw, hidden) for raw in strings(key)))
 
-    mode = get_config("network_mode", None)
-    mode = "off" if mode is False else mode or "manual"  # YAML reads a bare `off` as false
-    if mode not in NET_MODES:
-        raise PolicyError(f"network_mode must be one of {', '.join(NET_MODES)}")
-    net = {"mode": mode, "allow": [clean_host(h) for h in strings("allow_domains")], "deny": [clean_host(h) for h in strings("deny_domains")]}
+    net = {"mode": common_net_mode(get_config), "allow": [clean_host(h) for h in strings("allow_domains")], "deny": [clean_host(h) for h in strings("deny_domains")]}
     for field, key in (("allow", "allow_domains"), ("deny", "deny_domains")):  # the broker would refuse the whole list, and every command
         for host in net[field]:
             if not (field == "allow" and local_port(host)):  # a port is checked when it is used: asking who listens costs time

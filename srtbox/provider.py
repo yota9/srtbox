@@ -788,16 +788,17 @@ class SrtboxProvider(TerminalEnvironmentProvider):
         self.visits = Denials(self._announce, keep=50, event="reached")  # sites the chat reached, newest first
         self.opened = Denials(self._announce, keep=50, event="opened")  # files the file tools were given, newest first
         self.commands = Denials(self._announce, keep=100, event="ran")  # the terminal's commands and how they ended
+        self.searches = Denials(self._announce, keep=100, event="searched")  # web searches and the links they found
         self.links = Links(self._announce)  # hard links from open folders to files outside them
         self._restore_journals()
         self.store.prune()
 
     def _restore_journals(self) -> None:
-        """The panel's lists of a chat (sites reached, files opened, commands run) come back after a restart, from the audit file.
+        """The panel's lists of a chat (sites reached, files opened, commands run, web searches) come back after a restart, from the audit file.
         What the user cleared stays cleared, and a deleted chat stays gone. Refusals do not come back: the panel drops one when
         its path or site is opened, which the file does not tell apart."""
-        journals = {"reached": self.visits, "opened": self.opened, "ran": self.commands}
-        clears = {"clear_visits": self.visits, "clear_opened": self.opened, "clear_commands": self.commands}
+        journals = {"reached": self.visits, "opened": self.opened, "ran": self.commands, "searched": self.searches}
+        clears = {"clear_visits": self.visits, "clear_opened": self.opened, "clear_commands": self.commands, "clear_searches": self.searches}
         try:
             for line in audit.lines():
                 chat, event = line.get("chat"), line.get("event")
@@ -808,7 +809,8 @@ class SrtboxProvider(TerminalEnvironmentProvider):
                         at = int(datetime.datetime.strptime(str(line.get("t")), "%Y-%m-%dT%H:%M:%S%z").timestamp())
                     except ValueError:
                         continue
-                    journals[event].restore(chat, line["kind"], line["target"], str(line.get("reason") or ""), at)
+                    journals[event].restore(chat, line["kind"], line["target"], str(line.get("reason") or ""), at,
+                                            line["more"] if isinstance(line.get("more"), dict) else None)
                 elif event == "panel" and line.get("action") in clears:
                     clears[line["action"]].forget(chat)
                 elif event == "deleted":
@@ -1045,6 +1047,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
             self.visits.forget(chat)
             self.opened.forget(chat)
             self.commands.forget(chat)
+            self.searches.forget(chat)
             self.asker.forget(chat)
             for env in self.envs_of(chat):
                 env.cleanup()

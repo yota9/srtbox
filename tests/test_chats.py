@@ -236,6 +236,24 @@ class Questions(Case):
         S.write_config({"search_mode": False}); self.assertTrue(go(), "the chat's own choice"); self.box("search default"); self.assertFalse(go()); S.write_config({}); self.box("search off"); change(action="reset"); self.assertTrue(go())
         for bad in ("approve", "", None):
             with self.assertRaises(Exception): change(action="search", value=bad)
+    def test_searches_are_listed(self):
+        from hermes_cli.middleware import run_tool_execution_middleware as run
+        def go(answer, tool="web_search", **args): return run(tool, args, lambda a: answer, session_id=self.sid)
+        rows = lambda: [(r["target"], r["count"], r["more"]) for r in provider.searches.of(self.sid)]
+        page = lambda n: {"title": f"T{n}", "url": f"https://a.com/{n}", "description": "long text"}
+        answer = json.dumps({"success": True, "data": {"web": [page(n) for n in range(12)]}})
+        self.assertEqual(go(answer, query="two\n words"), answer, "the agent's answer is not touched")
+        (query, count, more), = rows(); self.assertEqual((query, count, more["found"], len(more["links"])), ("two words", 1, 12, 10)); self.assertEqual(more["links"][0], {"title": "T0", "url": "https://a.com/0"})
+        go('{"success": false, "error": "HTTP 429"}', query="two words"); self.assertEqual(rows(), [("two words", 2, {"error": "HTTP 429"})], "a repeat shows its last answer")
+        go(json.dumps({"success": True, "answer": "...", "citations": ["https://x.com/1", {"url": "https://x.com/2", "title": "P"}]}), "x_search", query="on x")
+        self.assertEqual(rows()[0], ("on x", 1, {"found": 2, "links": [{"title": "", "url": "https://x.com/1"}, {"title": "P", "url": "https://x.com/2"}]}))
+        for odd in ("not json", "[]", '{"data": {"web": 5}}', '{"data": {"web": [5, null, {}]}}', None): self.assertEqual(go(odd, query="odd"), odd)
+        go("{}", query=5); go("{}"); self.assertEqual(len(rows()), 3, "a call without a query is not a search")
+        self.box("search off"); go(answer, query="closed"); self.assertEqual(len(rows()), 3, "a refused search went nowhere"); self.box("search on")
+        before = rows(); restart = lambda: (provider.searches.forget(self.sid), provider._restore_journals()); restart(); self.assertEqual(rows(), before, "back after a restart")
+        rpc = lambda name, **k: mgr._plugin_rpc_methods[f"plugin.srtbox.policy.{name}"](k, session_id=self.sid)
+        self.assertEqual(len(rpc("get")["searches"]), 3); self.assertEqual(rpc("change", action="clear_searches")["searches"], []); restart(); self.assertEqual(rows(), [], "a cleared list stays cleared")
+        go(answer, query="again"); provider.on_session_delete(session_id=self.sid); restart(); self.assertEqual(rows(), [], "a deleted chat stays gone")
     def test_pages_follow_the_network_mode(self):
         page = lambda *u: self.web("web_extract", urls=list(u)); self.assertFalse(page("https://a.com/x")); self.assertFalse(page("https://a.com/y")); self.assertEqual([(q["kind"], q["target"]) for q in self.seen], [("page", "a.com")]); self.reply = {"choice": "chat"}; self.assertTrue(page("https://b.com/1", "b.com/2", "https://B.com./3")); self.assertEqual(len(self.seen), 2)
         self.box("net white"); self.assertTrue(page("https://b.com/1")); self.assertFalse(page("https://b.com/1", "https://c.com")); self.box("net allow *.d.com"); self.assertTrue(page("https://x.d.com")); self.assertFalse(page("https://d.com") or page("https://evild.com") or page("https://b.com@c.com/") or page("https://c.com\\@b.com/"))

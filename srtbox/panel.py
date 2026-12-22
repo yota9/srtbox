@@ -30,16 +30,17 @@ class Denials:
         self._chats: dict[str, collections.OrderedDict[tuple, dict]] = {}
         self._told: dict[str, float] = {}
 
-    def add(self, chat: str, kind: str, target: str, reason: str = "") -> None:
+    def add(self, chat: str, kind: str, target: str, reason: str = "", more: dict | None = None) -> None:
+        """more: what else the row shows, such as the links a search found; the latest call's replaces the earlier one's."""
         if not chat or not target:
             return
         if self._event:
-            audit.record(self._event, chat, kind=kind, target=target[:2000], reason=reason or None)
+            audit.record(self._event, chat, kind=kind, target=target[:2000], reason=reason or None, more=more)
         now = time.time()
         with self._lock:
             rows = self._chats.setdefault(chat, collections.OrderedDict())
             row = rows.pop((kind, target), {"kind": kind, "target": target[:500], "count": 0})
-            row.update(count=row["count"] + 1, at=int(now), reason=reason[:300])
+            row.update(count=row["count"] + 1, at=int(now), reason=reason[:300], **({} if more is None else {"more": more}))
             rows[(kind, target)] = row
             while len(rows) > self._keep:
                 rows.popitem(last=False)
@@ -49,12 +50,12 @@ class Denials:
         if not quiet:
             self._changed(chat)
 
-    def restore(self, chat: str, kind: str, target: str, reason: str, at: int) -> None:
+    def restore(self, chat: str, kind: str, target: str, reason: str, at: int, more: dict | None = None) -> None:
         """A row read back from the audit file after a restart: neither written there again nor announced."""
         with self._lock:
             rows = self._chats.setdefault(chat, collections.OrderedDict())
             row = rows.pop((kind, target[:500]), {"kind": kind, "target": target[:500], "count": 0})
-            row.update(count=row["count"] + 1, at=at, reason=reason[:300])
+            row.update(count=row["count"] + 1, at=at, reason=reason[:300], **({} if more is None else {"more": more}))
             rows[(kind, target[:500])] = row
             while len(rows) > self._keep:
                 rows.popitem(last=False)
@@ -135,6 +136,7 @@ class Panel:
         out["patient"], out["ask_seconds"] = bool(data.get("patient")), self._p.ask_seconds()
         out["instructions"] = data.get("instructions") or ""
         out["commands"] = self._p.commands.of(chat)
+        out["searches"] = self._p.searches.of(chat)
         out["opened"] = self._p.opened.of(chat)
         out["visits"] = [{**v, "trusted": self._chats.trusted_site(chat, v["target"])} for v in self._p.visits.of(chat)]
         out["trusted"] = {"own": list(data["trusted_sites"]), "common": [h for h in (self._p._get_config("trusted_sites", None) or []) if isinstance(h, str)]}
@@ -224,7 +226,7 @@ class Panel:
     def _change(self, params: dict, *, session_id: str | None = None, **_: Any) -> dict:
         chat, action = self._chat(params, session_id), params.get("action")
         if (action == "arm") != (chat == DRAFT) and action not in (
-                "reset", "terminal", "host", "mcp", "common_mcp", "trusted_site", "clear_visits", "clear_opened", "clear_commands", "search", "patient", "instructions", "net_mode", "net_host", "serve", "attach", "revoke", "promote", "demote", "project_mode", "common_here", "common_folder", "common_site", "common_net_mode"):
+                "reset", "terminal", "host", "mcp", "common_mcp", "trusted_site", "clear_visits", "clear_opened", "clear_commands", "clear_searches", "search", "patient", "instructions", "net_mode", "net_host", "serve", "attach", "revoke", "promote", "demote", "project_mode", "common_here", "common_folder", "common_site", "common_net_mode"):
             raise PolicyError(f"{action!r} does not apply here")
         data = self._chats.get(chat)
         text = lambda key: params[key] if isinstance(params.get(key), str) else ""  # noqa: E731
@@ -349,6 +351,8 @@ class Panel:
             self._p.opened.forget(chat)
         elif action == "clear_commands":
             self._p.commands.forget(chat)
+        elif action == "clear_searches":
+            self._p.searches.forget(chat)
         elif action == "clear_denials":
             self._p.denials.forget(chat)
         else:

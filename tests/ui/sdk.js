@@ -26,6 +26,7 @@ const S = window.S = { instructions: 'Отвечай кратко.', patient: fa
   mcp: [{ name: 'notes', id: 'a', where: '/Users/me/.local/bin/notes-mcp', live: true, value: 'approve', common: 'approve' }, { name: 'docs-search', id: 'b', where: 'http://127.0.0.1:8080/mcp/message', live: false, value: 'approve', common: 'approve' }],
   trusted: { own: ['pypi.org'], common: ['registry.npmjs.org'] },
   commands: [{ kind: 'command', target: 'npm run build', reason: '2', count: 3, at: now() - 30 }, { kind: 'command', target: 'git status', reason: '0', count: 1, at: now() - 200 }, { kind: 'command', target: "npm run dev -- --port 5173 > /tmp/dev.log", reason: 'background', count: 1, at: now() - 900 }],
+  searches: [{ kind: 'search', target: 'open-meteo API free forecast JSON example', reason: 'web_search', count: 1, at: now() - 150, more: { found: 3, links: [{ title: 'Weather Forecast API | Open-Meteo.com', url: 'https://open-meteo.com/en/docs' }, { title: 'open-meteo/open-meteo: Free Weather Forecast API', url: 'https://github.com/open-meteo/open-meteo' }, { title: '', url: 'https://example.org/weather' }] } }, { kind: 'search', target: 'vite proxy websocket 5173', reason: 'web_search', count: 2, at: now() - 1100, more: { error: 'HTTP 429' } }, { kind: 'search', target: 'weather-app qzx', reason: 'web_search', count: 1, at: now() - 1500, more: { found: 0, links: [] } }],
   opened: [{ kind: 'file', target: '/Users/me/src/weather-app/dist/index.html', reason: 'terminal', count: 1, at: now() - 30 }, { kind: 'file', target: '/Users/me/src/weather-app/src/api.ts', reason: 'patch', count: 4, at: now() - 60 }, { kind: 'file', target: '/Users/me/src/weather-app/README.md', reason: 'read_file', count: 1, at: now() - 700 }, { kind: 'file', target: '/Users/me/src/weather-app', reason: 'search_files', count: 2, at: now() - 900 }],
   visits: [{ kind: 'net', target: 'wttr.in', reason: 'terminal', count: 3, at: now() - 120, trusted: false }, { kind: 'net', target: 'pypi.org', reason: 'terminal', count: 14, at: now() - 900, trusted: true }, { kind: 'net', target: 'docs.python.org', reason: 'web_extract', count: 1, at: now() - 2000, trusted: false }],
   net: { mode: 'manual', own: false, allow: [], deny: [] }, project: { path: '/Users/me/src/weather-app', folder: '/Users/me/src/weather-app' },
@@ -63,6 +64,7 @@ export const host = {
       else if (a === 'clear_visits') S.visits = []
       else if (a === 'clear_opened') S.opened = []
       else if (a === 'clear_commands') S.commands = []
+      else if (a === 'clear_searches') S.searches = []
       else if (a === 'search') S.search = { value: p.value, own: true }
       else if (a === 'terminal' || a === 'host') S[a] = p.value === 'default' ? { value: a === 'host' ? 'approve' : 'on', own: false } : { value: p.value, own: true }
       else if (a === 'net_mode') { S.net.mode = p.value === 'default' ? COMMON.mode : p.value; S.net.own = p.value !== 'default' }

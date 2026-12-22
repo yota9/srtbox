@@ -64,6 +64,20 @@ test('opened files: only made and changed ones on request', async () => {
   assert.ok(!rows().includes('README.md'), 'a file only read is hidden')
 })
 
+test('search history: queries, the links each one found, clearing', async () => {
+  const p = await pane()
+  await p.click('История поиска: 3')
+  const box = () => p.w.document.querySelector('[role=dialog]').textContent
+  for (const t of ['open-meteo API free forecast', 'ошибка: HTTP 429', 'ничего не найдено', '×2']) assert.ok(box().includes(t), t)
+  assert.ok(!box().includes('https://open-meteo.com/en/docs'), 'links are folded')
+  await p.click('Результаты: 3')
+  assert.ok(box().includes('Weather Forecast API') && box().includes('https://open-meteo.com/en/docs'))
+  const clear = [...p.w.document.querySelectorAll('[role=dialog] button')].find(b => b.textContent === 'Очистить список') // refusals have one too
+  clear.click()
+  await p.until('История поиска: 0')
+  assert.deepEqual(p.errors, [])
+})
+
 test('right click on a folder: Finder, copy, mode', async () => {
   const p = await pane()
   const folder = [...p.w.document.querySelectorAll('div')].find(d => d.textContent === '~/src/weather-app')

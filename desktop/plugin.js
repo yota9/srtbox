@@ -365,11 +365,39 @@ function Network({ net, serve, common, trusted, visits, change }) {
 
 const ON_OFF = () => [{ id: 'on', label: T('Вкл', 'On') }, { id: 'off', label: T('Выкл', 'Off') }]
 
-function Search({ state, net, change }) {
-  return jsx(Section, {
+// One search: a click on the query copies it, the button shows the links the agent got back.
+function Searched({ search: s }) {
+  const [open, setOpen] = useState(false)
+  const { links = [], found, error } = s.more ?? {}
+  const said = error !== undefined ? `${T('ошибка', 'error')}${error ? `: ${error}` : ''}` : found === 0 ? T('ничего не найдено', 'nothing found') : ''
+  return div('flex min-w-0 flex-col gap-1',
+    jsx(Row, {
+      title: s.target, copyText: s.target, note: [s.reason === 'x_search' && 'X', said, ago(s.at), s.count > 1 && `×${s.count}`].filter(Boolean).join(' · '),
+      children: links.length > 0 && jsx('span', { className: 'shrink-0', children: small(`${T('Результаты', 'Results')}: ${found}`, () => setOpen(!open), open ? 'secondary' : 'text', `${T('Результаты', 'Results')}: ${s.target}`) })
+    }),
+    open && div('flex min-w-0 flex-col gap-1 border-l border-(--ui-stroke-secondary) pl-2',
+      ...links.map((l, i) => jsx(Copyable, { text: l.url, className: 'text-xs break-all', children: jsxs('span', { children: [l.title && jsx('span', { className: 'block', children: l.title }), jsx('span', { className: `block ${muted}`, children: l.url })] }) }, i)),
+      found > links.length && div(muted, T(`Показаны первые ${links.length}.`, `The first ${links.length} are shown.`))))
+}
+
+function Search({ state, net, searches, change }) {
+  const [open, setOpen] = useState(false)
+  return jsxs(Section, {
     title: T('Поиск в интернете', 'Web search'),
     hint: T('Агент отправляет любые запросы поисковому сервису Hermes и получает ссылки с отрывками. Сами сайты открываются по правилам сети. Если сеть выключена, поиск закрыт.', 'The agent sends any queries to Hermes’ search service and gets links with snippets. The sites themselves open by the network rules. With the network off, search is closed.'),
-    children: jsx(SegmentedControl, { options: ON_OFF(), value: state.value, disabled: net.mode === 'off', onChange: value => change({ action: 'search', value }) })
+    children: [
+      jsx(SegmentedControl, { options: ON_OFF(), value: state.value, disabled: net.mode === 'off', onChange: value => change({ action: 'search', value }) }),
+      searches && jsx('div', { children: small(`${T('История поиска', 'Search history')}: ${searches.length}`, () => setOpen(true)) }),
+      searches && jsx(Window, {
+        open, onClose: () => setOpen(false), title: T('Поисковые запросы этого чата', 'Web searches of this chat'),
+        hint: T('Что агент искал в интернете, последние 100, и ссылки, которые он получил. Щелчок по запросу или ссылке копирует их. Повторы собраны в одну строку. Поиск через браузер сюда не попадает.',
+          'What the agent searched the web for, the last 100, and the links it got. Click a query or a link to copy it. Repeats are folded into one row. Searches made in the browser are not listed.'),
+        children: div('flex min-w-0 flex-col gap-2',
+          searches.length ? null : div(muted, T('Пока ничего.', 'Nothing yet.')),
+          ...searches.map(s => jsx(Searched, { search: s }, s.target)),
+          searches.length > 0 && jsx('div', { children: small(T('Очистить список', 'Clear the list'), () => change({ action: 'clear_searches' }), 'text') }))
+      })
+    ]
   })
 }
 
@@ -707,7 +735,7 @@ function Panel({ ctx }) {
     }),
     data.mcp?.length > 0 && jsx(McpServers, { servers: data.mcp, change }),
     data.net && jsx(Network, { net: data.net, serve: data.serve ?? [], common: data.common, trusted: data.trusted, visits: data.visits, change }),
-    data.net && data.search && jsx(Search, { state: data.search, net: data.net, change }),
+    data.net && data.search && jsx(Search, { state: data.search, net: data.net, searches: data.searches, change }),
     data.files && jsx(Files, { data, change, ctx, reveal }),
     data.net && jsx(Denials, { denials: data.denials, net: data.net, change }),
     !draft && jsx(Jobs, { jobs: data.jobs ?? [], commands: data.commands, change, reload: () => queryClient.invalidateQueries({ queryKey }) }))

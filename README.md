@@ -37,8 +37,8 @@ in Hermes Desktop or with the `/sandbox` command.
 - **Tools outside the sandbox are gated.** Browser control, `computer_use`, page previews and MCP servers run on
   the host. Each has an *On / Ask / Off* switch per chat.
 - **MCP servers in a sandbox.** `srt-mcp` starts an MCP server inside srt with its own folders and sites.
-- **Visibility.** The pane lists what the chat ran, which sites it reached, which files it opened and which files its
-  commands made or changed (with a *Made and changed* filter), recent refusals and its running processes. You can
+- **Visibility.** The pane lists what the chat ran, what it searched the web for and the links it got, which sites it
+  reached, which files it opened and which files its commands made or changed (with a *Made and changed* filter), recent refusals and its running processes. You can
   stop a process with one click, and right-click a folder or file to show it in Finder. The lists survive a restart
   of Hermes.
 - **Chat instructions.** Text you write for one chat ("answer briefly", "write the code in TypeScript") is added to
@@ -308,7 +308,7 @@ start or the plugin is off, they do not run. Tools that Hermes runs itself bypas
 | `browser_exec`, `browser_cdp`, `computer_use`, `desktop_preview`, `drive_preview` | The *Outside the sandbox* switch; asks by default |
 | MCP servers, including through `project_mcp` | A switch per server; asks by default |
 | Other plugins | None: you trust them yourself |
-| `web_search`, `x_search` | The *Web search* switch, on by default. Closed when the network is off; off in *Allowed sites only* until you turn it on |
+| `web_search`, `x_search` | The *Web search* switch, on by default. Closed when the network is off; off in *Allowed sites only* until you turn it on. *Search history* lists the last 100 queries with the links found |
 | `web_extract`, images and videos by URL | The chat's network mode: the plugin checks the address before the call, and where the page ended after redirects, as the fetcher reports it ([srtbox/web.py](srtbox/web.py)) |
 | Commands you type yourself: the terminal pane, `!command` | None |
 
@@ -472,13 +472,14 @@ and a new one starts.
 | `panel`, `command` | What you changed in the pane or with `/sandbox` |
 | `marked`, `unmarked` | The "read the web" mark set and removed |
 | `reached`, `opened`, `ran` | A site a command connected to; a file a tool opened; a terminal command and its exit code |
+| `searched` | A web search: the query and up to 10 links found, or the error |
 | `deleted` | A chat was deleted in Hermes |
 
 Commands are logged in full (up to 2,000 characters): a key in a command ends up here too, as it does in Hermes' logs.
 Chat instructions you save are logged with the `panel` event.
 
-After a restart of the gateway the pane reads its lists back from this file: sites reached, files opened and
-commands run. A list you cleared stays empty, and a deleted chat stays gone. The latest refusals start empty.
+After a restart of the gateway the pane reads its lists back from this file: sites reached, files opened,
+commands run and web searches. A list you cleared stays empty, and a deleted chat stays gone. The latest refusals start empty.
 
 ## Development
 

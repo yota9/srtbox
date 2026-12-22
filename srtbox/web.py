@@ -21,6 +21,7 @@ from .ports import address, local_port, this_machine
 logger = logging.getLogger(__name__)
 # tool → the argument with the address it fetches. Local files pass through these too and are not addresses.
 URL_TOOLS = {"web_extract": "urls", "vision_analyze": "image_url", "video_analyze": "video_url", "kanban_attach_url": "url"}
+LINKS = 10  # of one search, kept for the panel
 
 
 def _address(host: str) -> Any:
@@ -147,6 +148,26 @@ def make_preview_gate(chats: Chats, active: Callable[[], bool], provider: Any):
     return preview_gate
 
 
+def found(result: Any) -> dict:
+    """What a search brought, for the panel's history: {"found": how many, "links": [{"title", "url"}]} or {"error": why}.
+    web_search answers with data.web, x_search with citations. An answer in another form gives {}."""
+    try:
+        data = json.loads(result)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    if data.get("error") or data.get("success") is False:
+        return {"error": str(data.get("error") or "")[:300]}
+    inner = data.get("data")
+    rows = inner.get("web") if isinstance(inner, dict) else data.get("citations")
+    if not isinstance(rows, list):
+        return {}
+    links = [{"title": str(r.get("title") or "")[:150], "url": str(r["url"])[:500]} if isinstance(r, dict) else {"title": "", "url": r[:500]}
+             for r in rows if isinstance(r, str) and r or isinstance(r, dict) and r.get("url")]
+    return {"found": len(links), "links": links[:LINKS]}
+
+
 def make_web_gate(chats: Chats, active: Callable[[], bool], provider: Any):
     """Wraps the web tools; like the file gate it may wait for the user, which a hook may not."""
     def web_gate(tool_name: str = "", args: Any = None, next_call: Any = None, session_id: str = "", conversation_id: str = "", **_: Any):
@@ -164,6 +185,12 @@ def make_web_gate(chats: Chats, active: Callable[[], bool], provider: Any):
             return json.dumps({"error": f"[srtbox] {why}. Do not look for a way around."}, ensure_ascii=False)
         started = time.time() - 1
         result = next_call(args)
+        if tool_name in SEARCH_TOOLS and chat:
+            try:
+                query = args.get("query") if isinstance(args, dict) else None
+                provider.searches.add(chat, "search", " ".join(query.split())[:500] if isinstance(query, str) else "", tool_name, found(result))
+            except Exception:  # the answer itself is fine; only the history lacks it
+                logger.exception("srtbox: a search of %s was not noted", chat)
         if tool_name == "web_extract" and chat and isinstance(result, str):
             try:
                 result = redirected(args, session_id, chat, result)

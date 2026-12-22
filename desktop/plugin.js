@@ -66,7 +66,7 @@ const openAttachedFolders = async message => {
       const answer = await askHere({ kind: 'attached', target: folder.path, options: [{ path: folder.path, folder: true }], mode: 'ro', secret: folder.secret, home: found.home, project: found.project, taint: false })
       if (!['temp', 'chat', 'all'].includes(answer.choice)) continue
       await call('change', sessionId, answer.choice === 'all'
-        ? { ...where, action: 'common_folder', path: folder.path, mode: answer.mode }
+        ? { ...where, action: 'common_folder', path: folder.path, mode: answer.mode, exact: true }
         : { ...where, action: 'attach', path: folder.path, mode: answer.mode, temp: answer.choice === 'temp', exact: true })
       opened.push({ path: folder.path, raw: folder.raw, mode: answer.mode })
     }
@@ -499,7 +499,7 @@ function Files({ data, change, choose, reveal }) {
         note: !f.usable ? GONE() : f.until ? `${T('Открыта', 'Open')} ${till(f.until)}` : f.common ? T(`Только этому чату. Для всех чатов: ${modeName(f.common)}`, `This chat only. For all chats: ${modeName(f.common)}`) : T('Только этому чату', 'This chat only'),
         children: [f.usable && !f.until && small(T('Всем чатам', 'All chats'), () => change({ action: 'promote', id: f.id }), 'text', T(`Открыть ${f.path} всем чатам`, `Open ${f.path} to all chats`)), small(T('Убрать', 'Remove'), () => change({ action: 'revoke', id: f.id }), 'text', `${T('Убрать', 'Remove')} ${f.path}`)]
       }, `own:${f.path}`)),
-      ...siblings.map(path => jsx(Row, { title: short(path), note: T('Есть в этом проекте Hermes, но закрыта', 'In this Hermes project, but closed'), children: small(T('Открыть', 'Open'), () => change({ action: 'attach', path, mode: 'ro' }), 'secondary', `${T('Открыть', 'Open')} ${path}`) }, path)),
+      ...siblings.map(path => jsx(Row, { title: short(path), note: T('Есть в этом проекте Hermes, но закрыта', 'In this Hermes project, but closed'), children: small(T('Открыть', 'Open'), () => change({ action: 'attach', path, mode: 'ro', exact: true }), 'secondary', `${T('Открыть', 'Open')} ${path}`) }, path)),
       picked
         ? div('flex flex-col gap-1.5 rounded bg-(--ui-bg-tertiary) p-2',
             jsx('div', { className: 'text-xs break-all', children: short(picked.path) }),

@@ -33,6 +33,7 @@ from .broker_client import BROKER_MAIN, ROOT, BrokerClient, BrokerError, find_no
 from .chats import SWITCH, Chats
 from .panel import Denials
 from .asking import Asker
+from .repos import Repos
 from .policy import NET_MODES, ChatStore, Policy, PolicyError, _inside, check_host, check_path, check_writable, clean_host, load_policy, check_trusted, real
 from .outputs import changed
 from .ports import address, listeners, loopback, pids_on, served, this_machine, usable as usable_ports
@@ -280,7 +281,7 @@ class SrtboxEnvironment(BaseEnvironment):
         # srt points TMPDIR at a folder all sandboxes share; ours is private to the chat.
         # srt sends home-network addresses past its proxy, where the sandbox stops them even when they are allowed.
         script = f"export TMPDIR={tmp} TMP={tmp} TEMP={tmp} NO_PROXY={_DIRECT} no_proxy={_DIRECT} SRTBOX_MARK={self._mark}\n{script}"
-        wrapped = broker.call("wrap", cmd_id=cmd_id, command=script, fs=policy.fs(self.workspace, self.scratch),
+        wrapped = broker.call("wrap", cmd_id=cmd_id, command=script, fs=policy.fs(self.workspace, self.scratch) | {"repos": self._provider.repos.of(policy._rules(self.workspace)[1])},
                               local_ports=usable_ports(policy.ports()), listen_ports=self._provider.listenable(policy.servers()))["wrapped"]
         proc = subprocess.Popen(
             [BASH, "-c", wrapped], env=child_env(policy, self.workspace, self.scratch), cwd=str(self.scratch), text=True,
@@ -790,6 +791,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
         self.commands = Denials(self._announce, keep=100, event="ran")  # the terminal's commands and how they ended
         self.searches = Denials(self._announce, keep=100, event="searched")  # web searches and the links they found
         self.links = Links(self._announce)  # hard links from open folders to files outside them
+        self.repos = Repos()  # git repositories in the folders chats may write to
         self._restore_journals()
         self.store.prune()
 

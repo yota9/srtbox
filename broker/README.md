@@ -52,9 +52,9 @@ A unix socket, one JSON object per line, one client. A request `{id, op, …}` g
 
 - `wrap` accepts `local_ports`: srt's rule for the proxy port is repeated for each of them. If srt changes the shape
   of that rule, the command will not start.
-- The agent can create a new "repository" with dangerous settings in its folder (a `.git` file or a bare
-  repository). Do not run `git` in unfamiliar subfolders the agent created.
-- `git init`, `git clone` and `git remote add` do not work inside a writable folder: they write to `.git`. Commits
+- The agent can put a new "repository" with dangerous settings in its folder (a bare one, or one moved in from the temporary
+  folder). Existing ones cannot be replaced: the plugin names them in `fs.repos`. Do not run `git` in unfamiliar subfolders the agent created.
+- `git init`, `git clone`, `git worktree add` and `git remote add` do not work inside a writable folder: they write to `.git`. Commits
   work.
 - A new network mode applies from the next connection; an open one is not cut.
 - A running command's file rights do not change.
@@ -69,7 +69,8 @@ bin/srt-mcp --read /some/folder --write /some/cache --site example.com -- progra
 ```
 
 A separate program, not tied to a chat's broker: each MCP server gets its own process and the rights given on its
-command line. It does not change the server's input or output. Without `--site` the network is closed; it asks no
+command line. It does not change the server's input or output. It keeps every `.git` in place, but does not look for
+repositories: a server with `--write` on a folder above them could replace a whole one. Without `--site` the network is closed; it asks no
 questions. It has its own temporary folder, removed on exit.
 
 ## Tests

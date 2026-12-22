@@ -203,7 +203,12 @@ class Asker:
             chosen, given = answer.get("path"), answer.get("mode")
             if chosen not in [o["path"] for o in options] or given not in ("ro", "rw"):
                 raise PolicyError("the window answered with a folder that was not offered")
-            self._p.give(chat, chosen, given, until=time.time() + TEMPORARY if answer["choice"] == "temp" else None,
-                         everyone=answer["choice"] == "all", project=(self._p.places(chat) or (None,))[0])
+            try:
+                # exact: the window may have waited for minutes, and something else may stand under this name by now.
+                self._p.give(chat, chosen, given, until=time.time() + TEMPORARY if answer["choice"] == "temp" else None,
+                             everyone=answer["choice"] == "all", project=(self._p.places(chat) or (None,))[0], exact=True)
+            except PolicyError as exc:
+                logger.warning("srtbox: %s was not opened: %s", chosen, exc)
+                return None
             self._p.denials.forget(chat, "file", str(path))
             return {"path": chosen, "mode": given}

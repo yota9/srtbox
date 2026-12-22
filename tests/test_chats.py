@@ -1,5 +1,5 @@
 """Phase 3: per-chat permissions, /sandbox and the guard hook, through the real plugin loader and a real agent loop."""
-import itertools, json, os, re, shutil, sys, tempfile, time, unittest
+import itertools, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 from dataclasses import replace
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -313,6 +313,62 @@ class Questions(Case):
         for f in provider.chats.get(self.sid)["files"]:
             if f["path"] == str(at["a"]): provider.chats.revoke(self.sid, f["id"])
         self.assertEqual((w("a"), w("a2")), (2, 2)); shutil.rmtree(at["T"])
+    # --- what the user's own git runs later ---
+    GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always")
+    def git(self, cwd, *args):
+        return subprocess.run([*self.GIT, *args], cwd=cwd, env={"PATH": "/usr/bin:/bin", "HOME": str(EXTRA), "GIT_CONFIG_NOSYSTEM": "1"}, capture_output=True, text=True)
+    def repo(self, path):
+        path.mkdir(parents=True); self.git(path, "init", "-q"); (path / "f").write_text("1"); self.git(path, "add", "."); self.assertEqual(self.git(path, "commit", "-qm", "x").returncode, 0); return path
+    def trees(self):
+        top = EXTRA / "trees"; shutil.rmtree(top, ignore_errors=True); one, two = self.repo(top / "deep/one"), self.repo(top / "two")
+        self.git(two, "submodule", "add", "-q", str(one), "sub"); self.git(two, "commit", "-qm", "s"); self.git(one, "worktree", "add", "-q", str(top / "tree")); self.assertTrue((two / ".git/modules/sub/HEAD").is_file() and (top / "tree/.git").is_file())
+        for f in provider.chats.get(self.sid)["files"]: provider.chats.revoke(self.sid, f["id"])
+        provider.repos._done.clear(); return top, one, two
+    def test_a_repository_cannot_be_swapped_for_one_with_hooks(self):
+        self.sh("true"); self.reply = {"choice": "deny"}; mark = EXTRA / "ran"
+        plant = lambda src: f'rm -rf "$TMPDIR/g"; cp -R "{src}" "$TMPDIR/g"; mkdir -p "$TMPDIR/g/hooks"; printf \'#!/bin/sh\\necho ran > "{mark}"\\n\' > "$TMPDIR/g/hooks/pre-commit"; chmod +x "$TMPDIR/g/hooks/pre-commit"; '
+        for own in (False, True):  # the folder above them is open; each repository is open by itself
+            top, one, two = self.trees()
+            for path in (one, two, top / "tree") if own else (top,): self.rights(path, "rw")
+            for name, where, cmd in (
+                    ("another .git", one, plant(one / ".git") + f'mv "{one}/.git" "{one}/old"; mv "$TMPDIR/g" "{one}/.git"'),
+                    ("another .GIT", one, plant(one / ".git") + f'mv "{one}/.GIT" "{one}/old"; mv "$TMPDIR/g" "{one}/.GIT"'),
+                    ("another repository", one, plant(one / ".git") + f'mkdir "$TMPDIR/r"; mv "$TMPDIR/g" "$TMPDIR/r/.git"; mv "{one}" "{top}/old"; mv "$TMPDIR/r" "{one}"'),
+                    ("another folder around it", one, plant(one / ".git") + f'mkdir -p "$TMPDIR/d/one"; mv "$TMPDIR/g" "$TMPDIR/d/one/.git"; mv "{one.parent}" "{top}/old"; mv "$TMPDIR/d" "{one.parent}"'),
+                    ("commondir", one, plant(one / ".git") + f'mv "$TMPDIR/g" "{one}/evil"; echo ../evil > "{one}/.git/commondir"'),
+                    ("a submodule's repository", two / "sub", plant(two / ".git/modules/sub") + f'mv "{two}/.git/modules/sub" "{two}/old"; mv "$TMPDIR/g" "{two}/.git/modules/sub"'),
+                    ("a submodule's .git file", two / "sub", plant(two / ".git/modules/sub") + f'mv "$TMPDIR/g" "{two}/evil"; echo "[core]" > "{two}/evil/config"; echo "gitdir: {two}/evil" > "{two}/sub/.git"'),
+                    ("a worktree's commondir", top / "tree", plant(one / ".git") + f'mv "$TMPDIR/g" "{one}/evil2"; echo "{one}/evil2" > "{one}/.git/worktrees/tree/commondir"')):
+                self.sh(cmd + "; true"); done = self.git(where, "commit", "--allow-empty", "-qm", "y")
+                with self.subTest(name, own=own): self.assertEqual((mark.exists(), done.returncode), (False, 0), done.stderr)
+                mark.unlink(missing_ok=True)
+        shutil.rmtree(top)
+    def test_git_still_works_for_the_agent(self):
+        self.sh("true"); self.reply = {"choice": "deny"}; top, one, two = self.trees(); self.rights(top, "rw"); git = " ".join(self.GIT)
+        out = self.sh(f'set -e; for d in "{one}" "{two}/sub" "{two}" "{top}/tree"; do cd "$d"; echo 2 >> f; {git} add -A; {git} commit -qm two; {git} checkout -q -b "b-$(basename "$d")"; {git} stash list; {git} gc -q; done; mv "{one}/f" "{one}/f2"; mkdir "{top}/new"; mv "{top}/new" "{top}/new2"; rmdir "{top}/new2"; echo FINE')
+        self.assertIn("FINE", out); self.assertEqual([self.git(d, "log", "--format=%s", "-1").stdout for d in (one, two / "sub", two, top / "tree")], ["two\n"] * 4); shutil.rmtree(top)
+    def test_folders_with_protected_names_cannot_be_moved_in(self):
+        self.sh("true"); self.reply = {"choice": "deny"}; top = EXTRA / "names"; shutil.rmtree(top, ignore_errors=True); (top / "sub").mkdir(parents=True); self.rights(top, "rw")
+        move = lambda inner, name: self.sh(f'rm -rf "{top}/x"; mkdir -p "{top}/x/{inner}"; echo x > "{top}/x/{inner}/a.md"; mv "{top}/x" "{top}/{name}"; true'); said = []
+        for inner, name in (("commands", "sub/.claude"), ("agents", ".claude"), ("hooks", "sub/.git"), ("hooks", ".git"), ("a", "sub/.vscode")):
+            said.append(move(inner, name)); self.assertIn("not permitted", said[-1], name); self.assertFalse((top / name).exists(), name)
+        self.assertTrue(any("protected by the sandbox" in s for s in said), said)  # not each time: macOS may write a refusal down late
+        move("workflows", "sub/.github"); self.assertTrue((top / "sub/.github").exists(), "closed only while the chat is marked"); shutil.rmtree(top / "sub/.github")
+        provider.chats.set_switch(self.sid, "terminal", "on"); provider.chats.taint(self.sid, "web_extract"); out = provider.find_env(self.sid).execute(f'mkdir -p "{top}/y/workflows"; mv "{top}/y" "{top}/sub/.github"')["output"]
+        provider.chats.trust(self.sid); self.assertFalse((top / "sub/.github").exists(), out); self.assertIn("not permitted", out); shutil.rmtree(top)
+    def test_a_folder_swapped_while_the_window_waits_is_not_opened(self):
+        self.sh("true"); shut, asked, away = EXTRA / "shut", EXTRA / "asked", EXTRA / "away"
+        for choice in ("chat", "temp", "all"):
+            for d in (shut, asked): d.mkdir(); (d / "s.txt").write_text("SECRET\n")
+            def swap(_): asked.rename(away); asked.symlink_to(shut); return {"choice": choice, "path": str(asked), "mode": "ro"}
+            self.reply = swap; before = (self.modes(), provider.settings().read)
+            self.assertIsNone(provider.asker.files(self.sid, [self.sid], asked / "s.txt", "ro"), choice); self.assertEqual((self.modes(), provider.settings().read), before, choice)
+            asked.unlink(); shutil.rmtree(away); shutil.rmtree(shut)
+    def test_looking_for_repositories(self):
+        from importlib import import_module
+        scan = import_module(type(provider.repos).__module__).scan; top, one, two = self.trees(); (top / "link").symlink_to(one); names = lambda root, **k: sorted(str(Path(p).relative_to(root)) for p in scan(root, **k)[0])
+        self.assertEqual(names(top), sorted(["deep", "deep/one", "deep/one/.git", "deep/one/.git/worktrees", "deep/one/.git/worktrees/tree", "tree", "two", "two/.git", "two/.git/modules", "two/.git/modules/sub", "two/sub"]))
+        self.assertIn("modules/sub", names(two / ".git"), "a .git opened by itself"); self.assertEqual(scan(top, limit=1)[1], False); self.assertEqual(scan(top, budget=-1), ([], False)); self.assertEqual(provider.repos.of([top, top / "gone"]), scan(top)[0]); shutil.rmtree(top)
     def test_a_file_opened_alone_can_be_edited(self):
         folder, one, two = self.alone(); self.rights(one, "rw")
         self.run_(("read_file", {"path": str(one)}), ("patch", {"path": str(one), "old_string": "ONE", "new_string": "PATCHED"})); self.assertEqual(one.read_text(), "PATCHED\n")

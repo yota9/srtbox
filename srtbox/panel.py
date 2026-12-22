@@ -336,7 +336,7 @@ class Panel:
                 grant = next((f for f in data["files"] if f["id"] == params.get("id")), None)
                 if grant is None:
                     raise PolicyError("no such grant")
-                self._p.give(chat, grant["path"], grant["mode"], everyone=True, project=self._project(chat, params))
+                self._p.give(chat, grant["path"], grant["mode"], everyone=True, project=self._project(chat, params), exact=True)
         elif action == "demote":
             # And back: this chat keeps what it has now, the others lose it.
             if (host := clean_host(text("host"))):
@@ -352,7 +352,7 @@ class Panel:
                 # A folder that is gone gets no new grant, but leaves the common list all the same.
                 # The project folder needs none either: it is open by itself.
                 if path not in {f["path"] for f in data["files"]} and usable(Path(path)) and Path(path) != self._project(chat, params):
-                    self._p.give(chat, path, mode)
+                    self._p.give(chat, path, mode, exact=True)
                 self._chats.set_off(chat, path, False)
                 self._p.set_common_folder(path, "none")
         elif action == "project_mode":

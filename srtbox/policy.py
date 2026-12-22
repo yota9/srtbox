@@ -105,12 +105,15 @@ def check_path(field: str, raw: str, hidden: tuple[Path, ...]) -> Path:
 # The broker refuses every command of a chat that may write to one of these, so such a grant is refused at once.
 _PROTECTED = (".gitconfig", ".gitmodules", ".bashrc", ".bash_profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".profile", ".ripgreprc",
               ".mcp.json", ".git/config", ".vscode", ".idea", ".claude/commands", ".claude/agents", ".git/hooks")
+# The same deeper in .git: submodules and worktrees keep their own, and commondir names another folder to take them from.
+_PROTECTED_GIT = re.compile(r"/\.git/(.*/)?(config|config\.worktree|commondir|hooks)/")
 
 
 def check_writable(path: Path) -> None:
     if set(str(path)) & set("*?[]{}"):
         raise PolicyError(f"{path}: a writable folder's path cannot contain * ? [ ] {{ }}")
-    if any(f"/{n}/" in f"{path}/".lower() for n in _PROTECTED):
+    full = f"{path}/".lower()
+    if any(f"/{n}/" in full for n in _PROTECTED) or _PROTECTED_GIT.search(full) or path.name.lower() == ".git" and path.is_file():
         raise PolicyError(f"{path} can start programs outside the sandbox, so it can be opened for reading only")
 
 

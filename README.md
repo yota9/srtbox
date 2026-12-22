@@ -255,7 +255,7 @@ Changes apply on top of the settings and only to the current chat. Only the user
   several; they open for reading at once, and each row has *Write* and *All chats*. The pane asks first when keys usually live
   there, when you chose a link, and when the chat could write there already.
 - **Rights inside one another:** the nearest one applies. In a folder open for writing you can open a subfolder for reading
-  only, and in that subfolder one file for writing again. Protected names (`.git/hooks`, `.zshrc`) stay closed everywhere.
+  only, and in that subfolder one file for writing again. Protected names (`.git/hooks`, `.zshrc`) stay closed there too.
 - **Folders and files of all chats** from the settings (*For all chats*). Unticking one turns it off for this chat only.
 - **Other folders of the same Hermes project** are closed; the pane offers to open them.
 - **A folder attached to a message** works at once if it is inside the project. For a folder outside it, Hermes asks
@@ -417,6 +417,10 @@ human.
   Deleting a chat erases its rights, its project record, temporary files, cache and page copies, and stops its
   processes. Files in
   the chat's own folder (`chats/<id>/work`) stay. Archiving a chat does not touch its rights.
+- **Git repositories stay in place.** Git runs programs named in `.git/hooks` and `.git/config`, and your own next `git commit`
+  would run them outside the sandbox. So in a writable folder a chat cannot write there, nor move or replace a `.git`, the
+  repository that holds it, a submodule's or worktree's repository, or `commondir`, which makes git take hooks from another folder.
+  `.claude` cannot be moved either, nor `.github` while the chat is marked. Commits, branches and `git gc` work.
 - **The sandbox's own code** cannot be changed from a chat: the plugin with its whole repository, and plugins linked
   into Hermes from elsewhere, even if they lie inside the chat's project.
 
@@ -436,6 +440,12 @@ untrusted and limit the damage it can do, rather than rely on the model:
 
 ## Limitations
 
+- **A new folder with a repository in it.** A chat can prepare a repository with hooks in its temporary folder, where `git clone`
+  must work, and move it into your project under a new name. Do not run `git` in a subfolder the agent brought until you have
+  looked at its `.git/hooks` and `.git/config`. Your existing repositories cannot be replaced this way. They are found by a search
+  of the writable folders, renewed about once a minute: up to 10 seconds and 2,000 folders for each; the log says when that was
+  not enough. A command waits up to 5 seconds for the first search.
+- `git init`, `git clone` and `git worktree add` do not work inside a writable folder: they create a `.git`.
 - `kill <pid>` in a new command does not stop a process started by an earlier one. Use the Hermes tool or the pane.
 - Running background processes keep the file rights they started with. The `execute_code` kernel is restarted.
   `/sandbox revoke` does not take access from running background processes; `/sandbox stop` ends them.

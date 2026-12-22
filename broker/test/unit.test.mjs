@@ -67,7 +67,7 @@ test('a file granted alone: the temporary file Hermes writes beside it, and only
 test('a read-only folder keeps its lock around what is writable inside it', () => {
   const [top, sub, file] = ['/private/etc', "/private/etc/it's", '/private/etc/hosts'], message = '(with message "TAG")'
   const profile = `x '(version 1)\n; File write\n(allow file-write*\n  (subpath "/private/etc")\n  ${message})\n(deny file-write*\n  (literal "/z")\n  ${message})' /bin/bash -c 'y'`
-  assert.equal(lockFolders(profile, { allowWrite: [top], locked: [sub] }), profile, 'nothing writable inside: srt closes it')
+  assert.ok(!lockFolders(profile, { allowWrite: [top], locked: [sub] }).includes('require-all'), 'nothing writable inside: srt closes it')
   assert.ok(buildFs({ allowWrite: [top], locked: [sub] }).denyWrite.some(d => d.path === sub && d.literal))
   const fs = { allowWrite: ['/private', file, `${sub}/w`], locked: [top, sub] }
   assert.ok(!buildFs(fs).denyWrite.some(d => [top, sub].includes(d.path)), 'srt would close what is inside as well')
@@ -76,6 +76,22 @@ test('a read-only folder keeps its lock around what is writable inside it', () =
   assert.ok(out.includes(`(require-all (subpath "/private/etc/it'"'"'s")`))
   assert.ok(out.indexOf('(allow file-write*') < out.indexOf('(require-all') && out.lastIndexOf('(require-all') < out.indexOf('(literal "/z")'), 'after what srt allows, before what it denies')
   for (const other of [profile.replace('; File write', '; Write'), profile.replace('(deny file-write*', '(deny x'), '']) assert.throws(() => lockFolders(other, fs), /differently/)
+})
+
+test('a .git, the folders around it and what leads to protected names stay in place', () => {
+  const top = '/private/etc', message = '(with message "TAG")'
+  const profile = `x '(version 1)\n; File write\n(allow file-write*\n  (subpath "/private/etc")\n  ${message})\n(deny file-write*\n  (literal "/z")\n  ${message})' /bin/bash -c 'y'`
+  assert.equal(lockFolders(profile, { allowRead: [top], scratch: ['/private/var'] }), profile, 'nothing to protect in what is only read, or in the temp folder')
+  assert.equal(lockFolders(profile, { allowWrite: ['/private/etc/hosts'] }), profile, 'a single file holds no repository')
+  const out = lockFolders(profile, { allowWrite: [top], repos: [`${top}/a/r`, top, '/private/var/x'], guard: ['.github/workflows', 'AGENTS.md'] })
+  const has = (name, yes = true) => assert.equal(out.includes(`(regex "^/private/etc/(.*/)?${name}$")`), yes, name)
+  has('\\\\.git'); has('\\\\.claude'); has('\\\\.github'); has('AGENTS\\\\.md', false)
+  assert.ok(out.includes('(literal "/private/etc/a/r")') && !out.includes('(literal "/private/var/x")'), 'only folders inside a writable one')
+  const deny = buildFs({ allowWrite: [top] }).denyWrite
+  for (const name of ['.git/commondir', '**/.git/commondir', '**/.git/**/commondir']) assert.ok(deny.includes(`${top}/${name}`), name)
+  for (const p of ['/r/.git/commondir', '/r/.git/modules/a/hooks', '/r/.git/modules/a/config', '/r/.git/worktrees/w/config.worktree']) assert.throws(() => buildFs({ allowWrite: [p] }), /protected location/, p)
+  const own = buildFs({ allowWrite: ['/r/.git'] }).denyWrite
+  for (const name of ['config', 'hooks', 'commondir']) assert.ok(own.some(d => d.path === `/r/.git/${name}`) && own.includes(`/r/.git/**/${name}`), 'a .git opened by itself')
 })
 
 test('guarded names: closed under every writable folder, nothing that leads out', () => {

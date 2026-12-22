@@ -7,7 +7,7 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { SandboxManager as srt } from '@anthropic-ai/sandbox-runtime'
 import { deny } from './asks.mjs'
-import { buildFs } from './fspolicy.mjs'
+import { buildFs, lockFolders } from './fspolicy.mjs'
 import { buildNet, judge } from './netpolicy.mjs'
 
 const quote = s => `'${s.replaceAll("'", `'\\''`)}'`
@@ -57,7 +57,7 @@ async function main() {
   })
   // srt points TMPDIR at a folder all sandboxes share. `exec` leaves one process, so that signals reach the server itself.
   const script = `export TMPDIR=${quote(scratch)} TMP=${quote(scratch)} TEMP=${quote(scratch)}; exec ${[program, ...args].map(quote).join(' ')}`
-  const wrapped = await srt.wrapWithSandbox(script, '/bin/bash')
+  const wrapped = lockFolders(await srt.wrapWithSandbox(script, '/bin/bash'), { allowWrite: write.map(real) })
   const { HERMES_HOME, ...env } = process.env
   const child = spawn('/bin/bash', ['-c', `exec ${wrapped}`], { stdio: 'inherit', env, cwd })
   for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => child.kill(s))

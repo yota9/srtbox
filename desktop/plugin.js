@@ -1,4 +1,4 @@
-// srtbox: the "Права" pane and the marks on chats. Loaded uncompiled by Hermes Desktop, hence jsx() calls.
+// srtbox: the "Rights" pane and the marks on chats. Loaded uncompiled by Hermes Desktop, hence jsx() calls.
 // Every change goes to the Python half (plugin.srtbox.policy.*), which validates it; this file decides nothing.
 import {
   atom, Button, Codicon, COMPOSER_AREAS, ConfirmDialog, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
@@ -211,7 +211,7 @@ const McpServers = ({ servers, change }) => jsx(Section, {
 })
 
 // After text from the internet the terminal asks, whatever the switch says. The switch shows that, and the reason takes the
-// place of the hint, which keeps three lines whether or not there is a reason: nothing below moves. "Вкл" takes the mark away.
+// place of the hint, which keeps three lines whether or not there is a reason: nothing below moves. "On" takes the mark away.
 const INSTRUCTIONS_LIMIT = 8000
 function Instructions({ saved, change }) {
   const [open, setOpen] = useState(false)

@@ -23,14 +23,15 @@ _ROW = 500  # characters of a row the pane reads every time
 
 
 class Denials:
-    """The last refusals of each chat, for the panel; with keep=, the sites a chat reached. In memory only: they say what a
+    """The last refusals of each chat, for the panel; with keep=, its histories. In memory only: they say what a
     command tried, not what is allowed."""
 
-    def __init__(self, changed: Callable[[str], None], keep: int = _KEEP, event: str = "", size: int = _ROW):
-        """event: the name of these rows in the audit file; empty for none. size: how much of a row's text is kept."""
+    def __init__(self, changed: Callable[[str], None], keep: Callable[[], int] = lambda: _KEEP, event: str = "", size: int = _ROW):
+        """keep: how many rows a chat has, asked each time, as it is a setting. event: the name of these rows in the audit file; empty for none. size: how much of a row's text is kept."""
         self._changed, self._lock, self._keep, self._event, self._size = changed, threading.Lock(), keep, event, size
         self._chats: dict[str, collections.OrderedDict[tuple, dict]] = {}
         self._told: dict[str, float] = {}
+        self._over: set[str] = set()  # chats whose older rows were dropped since the list was last cleared
 
     def add(self, chat: str, kind: str, target: str, reason: str = "", more: dict | None = None) -> None:
         """more: what else the row shows, such as the links a search found; the latest call's replaces the earlier one's."""
@@ -38,34 +39,44 @@ class Denials:
             return
         if self._event:
             audit.record(self._event, chat, kind=kind, target=target[:max(2000, self._size)], reason=reason or None, more=more)
-        now, target = time.time(), target[:self._size]
+        now, target, keep = time.time(), target[:self._size], self._keep()
         with self._lock:
             rows = self._chats.setdefault(chat, collections.OrderedDict())
             row = rows.pop((kind, target), {"kind": kind, "target": target, "count": 0})
             row.update(count=row["count"] + 1, at=int(now), reason=reason[:300], **({} if more is None else {"more": more}))
             rows[(kind, target)] = row
-            while len(rows) > self._keep:
-                rows.popitem(last=False)
+            self._trim(chat, keep)
             quiet = now - self._told.get(chat, 0) < 1  # a retry loop must not flood the windows; they also poll
             if not quiet:
                 self._told[chat] = now
         if not quiet:
             self._changed(chat)
 
-    def restore(self, chat: str, kind: str, target: str, reason: str, at: int, more: dict | None = None) -> None:
+    def restore(self, chat: str, kind: str, target: str, reason: str, at: int, more: dict | None = None, keep: int | None = None) -> None:
         """A row read back from the audit file after a restart: neither written there again nor announced."""
-        target = target[:self._size]
+        target, keep = target[:self._size], self._keep() if keep is None else keep
         with self._lock:
             rows = self._chats.setdefault(chat, collections.OrderedDict())
             row = rows.pop((kind, target), {"kind": kind, "target": target, "count": 0})
             row.update(count=row["count"] + 1, at=at, reason=reason[:300], **({} if more is None else {"more": more}))
             rows[(kind, target)] = row
-            while len(rows) > self._keep:
-                rows.popitem(last=False)
+            self._trim(chat, keep)
+
+    def _trim(self, chat: str, keep: int) -> None:
+        rows = self._chats.get(chat, {})
+        while len(rows) > keep:
+            rows.popitem(last=False)
+            self._over.add(chat)
 
     def of(self, chat: str) -> list[dict]:
+        keep = self._keep()
         with self._lock:
+            self._trim(chat, keep)  # the setting may have become smaller
             return [dict(r) for r in reversed(self._chats.get(chat, {}).values())]
+
+    def over(self, chat: str) -> bool:
+        """Whether the chat had more rows than are kept."""
+        return chat in self._over
 
     def forget(self, chat: str, kind: str = "", target: str = "") -> None:
         with self._lock:
@@ -73,6 +84,7 @@ class Denials:
                 self._chats.get(chat, {}).pop((kind, target[:self._size]), None)
             else:
                 self._chats.pop(chat, None)
+                self._over.discard(chat)
 
 
 def _id(text: str) -> str:
@@ -146,6 +158,8 @@ class Panel:
         out["searches"] = self._p.searches.of(chat)
         out["opened"] = self._p.opened.of(chat)
         out["visits"] = [{**v, "trusted": self._chats.trusted_site(chat, v["target"])} for v in self._p.visits.of(chat)]
+        out["limit"] = self._p.history_limit()
+        out["over"] = {k: j.over(chat) for k, j in (("commands", self._p.commands), ("searches", self._p.searches), ("opened", self._p.opened), ("visits", self._p.visits))}
         out["trusted"] = {"own": list(data["trusted_sites"]), "common": [h for h in (self._p._get_config("trusted_sites", None) or []) if isinstance(h, str)]}
         out["project_mode"] = "ro" if data["project"] == "ro" else "rw"
         out["serve"] = [{"port": p, "until": data["serve_until"].get(str(p))} for p in data["serve"]]

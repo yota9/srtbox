@@ -786,10 +786,10 @@ class SrtboxProvider(TerminalEnvironmentProvider):
         self.asker = Asker(self, request)
         audit.configure(self._hermes_home / "logs" / "srtbox-audit.jsonl")
         self.denials = Denials(self._announce, event="refused")
-        self.visits = Denials(self._announce, keep=50, event="reached")  # sites the chat reached, newest first
-        self.opened = Denials(self._announce, keep=50, event="opened")  # files the file tools were given, newest first
-        self.commands = Denials(self._announce, keep=100, event="ran", size=20_000)  # the terminal's commands and how they ended
-        self.searches = Denials(self._announce, keep=100, event="searched")  # web searches and the links they found
+        self.visits = Denials(self._announce, keep=self.history_limit, event="reached")  # sites the chat reached, newest first
+        self.opened = Denials(self._announce, keep=self.history_limit, event="opened")  # files the file tools were given, newest first
+        self.commands = Denials(self._announce, keep=self.history_limit, event="ran", size=20_000)  # the terminal's commands and how they ended
+        self.searches = Denials(self._announce, keep=self.history_limit, event="searched")  # web searches and the links they found
         self.links = Links(self._announce)  # hard links from open folders to files outside them
         self.repos = Repos()  # git repositories in the folders chats may write to
         self._restore_journals()
@@ -800,7 +800,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
         What the user cleared stays cleared, and a deleted chat stays gone. Refusals do not come back: the panel drops one when
         its path or site is opened, which the file does not tell apart."""
         journals = {"reached": self.visits, "opened": self.opened, "ran": self.commands, "searched": self.searches}
-        clears = {"clear_visits": self.visits, "clear_opened": self.opened, "clear_commands": self.commands, "clear_searches": self.searches}
+        keep, clears = self.history_limit(), {"clear_visits": self.visits, "clear_opened": self.opened, "clear_commands": self.commands, "clear_searches": self.searches}
         try:
             for line in audit.lines():
                 chat, event = line.get("chat"), line.get("event")
@@ -812,7 +812,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
                     except ValueError:
                         continue
                     journals[event].restore(chat, line["kind"], line["target"], str(line.get("reason") or ""), at,
-                                            line["more"] if isinstance(line.get("more"), dict) else None)
+                                            line["more"] if isinstance(line.get("more"), dict) else None, keep)
                 elif event == "panel" and line.get("action") in clears:
                     clears[line["action"]].forget(chat)
                 elif event == "deleted":
@@ -885,6 +885,11 @@ class SrtboxProvider(TerminalEnvironmentProvider):
         """How long a question waits for the user, from the settings: 10 to 590 seconds, 60 when unset or wrong."""
         value = self._get_config("ask_seconds", 60)
         return min(max(int(value), 10), 590) if isinstance(value, (int, float)) and not isinstance(value, bool) else 60
+
+    def history_limit(self) -> int:
+        """How many rows each history of a chat keeps (commands, sites, files, searches): 10 to 500, 100 when unset or wrong."""
+        value = self._get_config("history_limit", 100)
+        return min(max(int(value), 10), 500) if isinstance(value, (int, float)) and not isinstance(value, bool) else 100
 
     def settings(self) -> Policy:
         return load_policy(self._get_config, self._hermes_home)

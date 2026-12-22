@@ -169,3 +169,15 @@ test('a long command in the history opens and closes, and is copied whole', asyn
   await go([...q.w.document.querySelectorAll('button[aria-label="Показать целиком"]')][0])
   assert.ok(q.w.document.getElementById('toast').textContent.includes('уже нет в истории') && !q.text().includes("print('step 40'"))
 })
+
+test('a history that dropped older rows shows a plus, and its window names the limit', async () => {
+  const p = await pane()
+  assert.ok(['История команд: 4', 'История поиска: 3', 'Открытые файлы: 4', 'Посещённые: 3'].every(t => p.button(t)))
+  Object.assign(p.w.S, { limit: 40, over: { commands: true, searches: true, opened: true, visits: true } })
+  await p.click('Выкл') // any change reads the state again
+  await p.until('История команд: 4+')
+  assert.ok(['История поиска: 3+', 'Открытые файлы: 4+', 'Посещённые: 3+'].every(t => p.button(t)))
+  await p.click('История команд: 4+')
+  await p.until('последние 40.')
+  assert.deepEqual(p.errors, [])
+})

@@ -164,6 +164,9 @@ function Row({ title, note, warn, children, copyText }) {
     children)
 }
 
+// How many rows a history has; the plus: older ones were dropped.
+const tally = (rows, over) => `${rows.length}${over ? '+' : ''}`
+
 const small = (label, onClick, variant = 'secondary', aria) =>
   jsx(Button, { size: 'xs', variant, onClick, 'aria-label': aria, children: label })
 
@@ -324,7 +327,7 @@ function Window({ open, onClose, title, hint, children }) {
   ] }) })
 }
 
-function Network({ net, serve, common, trusted, visits, change }) {
+function Network({ net, serve, common, trusted, visits, over, change }) {
   const [open, setOpen] = useState(false)
   const [trust, setTrust] = useState(false)
   const [seen, setSeen] = useState(false)
@@ -353,7 +356,7 @@ function Network({ net, serve, common, trusted, visits, change }) {
       }),
       div('flex flex-wrap gap-1.5', small(T(`Списки сайтов: белый ${net.allow.length}, чёрный ${net.deny.length}`, `Site lists: allowed ${net.allow.length}, blocked ${net.deny.length}`), () => setOpen(true)),
         trusted && small(`${T('Доверенные', 'Trusted')}: ${trusted.own.length + trusted.common.length}`, () => setTrust(true)),
-        visits && small(`${T('Посещённые', 'Visited')}: ${visits.length}`, () => setSeen(true))),
+        visits && small(`${T('Посещённые', 'Visited')}: ${tally(visits, over)}`, () => setSeen(true))),
       visits && jsx(Window, {
         open: seen, onClose: () => setSeen(false), title: T('Сайты, к которым обращался этот чат', 'Sites this chat reached'),
         hint: T('Команды и инструменты Hermes. Щелчок по адресу копирует его. Если команда скачала что-то с доверенного сайта, чат не помечается «читал веб». Уже поставленную пометку доверие не снимает.',
@@ -398,18 +401,18 @@ function Searched({ search: s }) {
       found > links.length && div(muted, T(`Показаны первые ${links.length}.`, `The first ${links.length} are shown.`))))
 }
 
-function Search({ state, net, searches, change }) {
+function Search({ state, net, searches, over, limit, change }) {
   const [open, setOpen] = useState(false)
   return jsxs(Section, {
     title: T('Поиск в интернете', 'Web search'),
     hint: T('Агент отправляет любые запросы поисковому сервису Hermes и получает ссылки с отрывками. Сами сайты открываются по правилам сети. Если сеть выключена, поиск закрыт.', 'The agent sends any queries to Hermes’ search service and gets links with snippets. The sites themselves open by the network rules. With the network off, search is closed.'),
     children: [
       jsx(SegmentedControl, { options: ON_OFF(), value: state.value, disabled: net.mode === 'off', onChange: value => change({ action: 'search', value }) }),
-      searches && jsx('div', { children: small(`${T('История поиска', 'Search history')}: ${searches.length}`, () => setOpen(true)) }),
+      searches && jsx('div', { children: small(`${T('История поиска', 'Search history')}: ${tally(searches, over)}`, () => setOpen(true)) }),
       searches && jsx(Window, {
         open, onClose: () => setOpen(false), title: T('Поисковые запросы этого чата', 'Web searches of this chat'),
-        hint: T('Что агент искал в интернете, последние 100, и ссылки, которые он получил. Щелчок по запросу или ссылке копирует их. Повторы собраны в одну строку. Поиск через браузер сюда не попадает.',
-          'What the agent searched the web for, the last 100, and the links it got. Click a query or a link to copy it. Repeats are folded into one row. Searches made in the browser are not listed.'),
+        hint: T(`Что агент искал в интернете, последние ${limit}, и ссылки, которые он получил. Щелчок по запросу или ссылке копирует их. Повторы собраны в одну строку. Поиск через браузер сюда не попадает.`,
+          `What the agent searched the web for, the last ${limit}, and the links it got. Click a query or a link to copy it. Repeats are folded into one row. Searches made in the browser are not listed.`),
         children: div('flex min-w-0 flex-col gap-2',
           searches.length ? null : div(muted, T('Пока ничего.', 'Nothing yet.')),
           ...searches.map(s => jsx(Searched, { search: s }, s.target)),
@@ -509,7 +512,7 @@ function Files({ data, change, choose, reveal }) {
             picked.writable && jsx('div', { className: 'text-xs font-medium', children: T('Сейчас чат может сюда писать. С новым правилом сможет только читать.', 'The chat can write here now. With the new rule it can only read.') }),
             div('flex flex-wrap gap-1.5', small(T('Открыть на чтение', 'Open for reading'), async () => (await add(picked.path)) && next(), 'default'), small(T('Отмена', 'Cancel'), next, 'text'), asking.length > 1 && div(muted, `${T('Ещё', 'More')}: ${asking.length - 1}`)))
         : div('flex flex-wrap gap-1.5', small(T('Добавить…', 'Add…'), () => !choosing && pick()), small(`${T('Для всех чатов', 'For all chats')} (${shared < common.files.length ? `${shared} ${T('из', 'of')} ` : ''}${common.files.length})`, () => setOpen(true)),
-            data.opened && small(`${T('Открытые файлы', 'Opened files')}: ${data.opened.length}`, () => setFiles(true))),
+            data.opened && small(`${T('Открытые файлы', 'Opened files')}: ${tally(data.opened, data.over?.opened)}`, () => setFiles(true))),
       data.opened && jsx(Window, {
         open: seenFiles, onClose: () => setFiles(false), title: T('Файлы, которые открывал этот чат', 'Files this chat opened'),
         hint: T('Через файловые инструменты Hermes: чтение, поиск, запись и правка. Файлы, которые изменили команды терминала, находятся после команды в папках с записью. Щелчок по файлу копирует полный путь, правая кнопка — показать в Finder. Что читали команды в терминале (cat, grep), сюда не попадает: песочница этого не сообщает.',
@@ -606,7 +609,7 @@ function Command({ command: c, whole }) {
     jsx('div', { className: 'shrink-0', style: { width: '1.5rem', position: 'sticky', top: '2rem' }, children: (open || long || c.cut) && jsx(Button, { size: 'xs', variant: 'text', onClick: toggle, title: label, 'aria-label': label, 'aria-expanded': open, children: jsx(Codicon, { name: open ? 'chevron-up' : 'chevron-down', size: '0.875rem' }) }) }))
 }
 
-function Jobs({ jobs, commands, change, reload, whole }) {
+function Jobs({ jobs, commands, over, limit, change, reload, whole }) {
   const [open, setOpen] = useState(false)
   const stop = async id => {
     if (await change({ action: 'stop', ...(id === undefined ? {} : { id }) })) setTimeout(reload, 400) // the killed ones take a moment to go
@@ -619,11 +622,11 @@ function Jobs({ jobs, commands, change, reload, whole }) {
         title: j.command || JOB_NAMES()[j.kind], note: [`${KINDS()[j.kind]} · ${lasts(j.at)}`, ...(j.ports ?? []).map(portNote)].join(' · '),
         children: jsx(Tip, { label: T('Завершить', 'Stop'), children: jsx(Button, { size: 'xs', variant: 'text', onClick: () => stop(j.id), 'aria-label': `${T('Завершить', 'Stop')}: ${j.command || JOB_NAMES()[j.kind]}`, children: jsx(Codicon, { name: 'close', size: '0.875rem' }) }) })
       }, j.id)),
-      div('flex flex-wrap gap-1.5', jobs.length > 1 && small(T('Завершить все', 'Stop all'), () => stop()), commands && small(`${T('История команд', 'Command history')}: ${commands.length}`, () => setOpen(true))),
+      div('flex flex-wrap gap-1.5', jobs.length > 1 && small(T('Завершить все', 'Stop all'), () => stop()), commands && small(`${T('История команд', 'Command history')}: ${tally(commands, over)}`, () => setOpen(true))),
       commands && jsx(Window, {
         open, onClose: () => setOpen(false), title: T('Команды этого чата', 'Commands of this chat'),
-        hint: T('Что агент выполнял в терминале, последние 100. Щелчок по команде копирует её целиком, стрелка раскрывает длинную. Повторы собраны в одну строку. Код execute_code сюда не попадает.',
-          'What the agent ran in the terminal, the last 100. Click a command to copy all of it; the arrow opens a long one. Repeats are folded into one row. execute_code is not listed.'),
+        hint: T(`Что агент выполнял в терминале, последние ${limit}. Щелчок по команде копирует её целиком, стрелка раскрывает длинную. Повторы собраны в одну строку. Код execute_code сюда не попадает.`,
+          `What the agent ran in the terminal, the last ${limit}. Click a command to copy all of it; the arrow opens a long one. Repeats are folded into one row. execute_code is not listed.`),
         children: div('flex min-w-0 flex-col gap-2',
           commands.length ? null : div(muted, T('Пока ничего.', 'Nothing yet.')),
           ...commands.map(c => jsx(Command, { command: c, whole }, c.id)),
@@ -804,11 +807,11 @@ function Panel() {
       confirmOn: { title: T('Разрешить работу вне песочницы?', 'Allow work outside the sandbox?'), text: T('Модель сможет запускать код с вашими правами и читать любые ваши файлы, не спрашивая. Так будет, пока вы не вернёте переключатель.', 'The model will be able to run code with your rights and read any of your files without asking, until you move the switch back.') }
     }),
     data.mcp?.length > 0 && jsx(McpServers, { servers: data.mcp, change }),
-    data.net && jsx(Network, { net: data.net, serve: data.serve ?? [], common: data.common, trusted: data.trusted, visits: data.visits, change }),
-    data.net && data.search && jsx(Search, { state: data.search, net: data.net, searches: data.searches, change }),
+    data.net && jsx(Network, { net: data.net, serve: data.serve ?? [], common: data.common, trusted: data.trusted, visits: data.visits, over: data.over?.visits, change }),
+    data.net && data.search && jsx(Search, { state: data.search, net: data.net, searches: data.searches, over: data.over?.searches, limit: data.limit ?? 100, change }),
     data.files && jsx(Files, { data, change, choose, reveal }, `files:${sessionId ?? storedId ?? name}`),
     data.net && jsx(Denials, { denials: data.denials, net: data.net, change }),
-    !draft && jsx(Jobs, { jobs: data.jobs ?? [], commands: data.commands, change, whole, reload: () => queryClient.invalidateQueries({ queryKey }) }))
+    !draft && jsx(Jobs, { jobs: data.jobs ?? [], commands: data.commands, over: data.over?.commands, limit: data.limit ?? 100, change, whole, reload: () => queryClient.invalidateQueries({ queryKey }) }))
 }
 
 // --- marks in the chat list: one request for all visible rows ---

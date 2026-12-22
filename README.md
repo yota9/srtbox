@@ -295,6 +295,7 @@ next command.
 | `mcp_modes` | empty | MCP server modes for all chats. Written by the pane; do not edit by hand, it stores a fingerprint of each server's settings |
 | `language` | `auto` | Language of the pane, dialogs and `/sandbox`: `auto` (follows Hermes), `en`, `ru` |
 | `ask_seconds` | `60` | How long a sandbox question waits for an answer before it closes as a refusal, 10 to 590 seconds |
+| `history_limit` | `100` | How many commands, web searches, visited sites and opened files the pane keeps for a chat, each list on its own, 10 to 500. `100+` on a button means there were more. After raising it, older rows come back when Hermes restarts |
 | `node_path` | empty | Node 22.12+; empty means find it automatically |
 
 If a setting is invalid, commands do not run, and the tool's answer says why. Messages to the agent are always in
@@ -310,7 +311,7 @@ start or the plugin is off, they do not run. Tools that Hermes runs itself bypas
 | `browser_exec`, `browser_cdp`, `computer_use`, `desktop_preview`, `drive_preview` | The *Outside the sandbox* switch; asks by default |
 | MCP servers, including through `project_mcp` | A switch per server; asks by default |
 | Other plugins | None: you trust them yourself |
-| `web_search`, `x_search` | The *Web search* switch, on by default. Closed when the network is off; off in *Allowed sites only* until you turn it on. *Search history* lists the last 100 queries with the links found |
+| `web_search`, `x_search` | The *Web search* switch, on by default. Closed when the network is off; off in *Allowed sites only* until you turn it on. *Search history* lists the last queries (`history_limit`) with the links found |
 | `web_extract`, images and videos by URL | The chat's network mode: the plugin checks the address before the call, and where the page ended after redirects, as the fetcher reports it ([srtbox/web.py](srtbox/web.py)) |
 | Commands you type yourself: the terminal pane, `!command` | None |
 
@@ -375,7 +376,7 @@ human.
 - **Chat processes.** The bottom of the pane shows what the chat started and what still runs: commands, background
   processes, Python from `execute_code`, and a server's port with how long it stays open. The cross stops one process
   with everything it started; *Stop all* and `/sandbox stop` stop them all. They first get SIGTERM, so a server can
-  close its connections and a build its files; what still runs three seconds later gets SIGKILL. *Command history* lists the last 100 terminal commands with their result and exit code.
+  close its connections and a build its files; what still runs three seconds later gets SIGKILL. *Command history* lists the last terminal commands (`history_limit`) with their result and exit code.
 - **Files Hermes hands the chat.** Hermes keeps some files for the agent in its own folders, which the sandbox hides:
   a file you drop into a Desktop chat or a long paste (`attachments/`, `composer-pastes/`), the whole text of a long
   page from `web_extract` and of a long subagent report, and what a tool made (a generated image, a browser screenshot,
@@ -411,7 +412,7 @@ human.
   commands that contain one, and if one still gets through, stops the message before the model sees it.
 - **`@file:` and `@folder:` in a chat without a project.** Hermes reads those paths from its own folder, the home
   folder, while the chat's tools start in the chat's folder. The plugin gives the agent the full paths.
-- **Opened files** lists the files that the chat opened with Hermes' file tools (up to 50). What commands read is not
+- **Opened files** lists the files that the chat opened with Hermes' file tools. What commands read is not
   reported by the sandbox, so it is not there.
 - **Where rights are stored:** `~/.hermes/plugin-data/agent-plugin-srtbox-*/state.json`, out of the sandbox's reach.
   Deleting a chat erases its rights, its project record, temporary files, cache and page copies, and stops its
@@ -452,7 +453,7 @@ untrusted and limit the damage it can do, rather than rely on the model:
 - MCP tool results do not mark the chat; you can add the server to `web_tools`.
 - Any connection a command makes to a site sets the mark, `pip install` and `git clone` included, except for
   *Trusted* sites (a button in the *Network* section). *Visited* next to it shows where the chat's commands and Hermes
-  tools went (up to 50 sites) and can add a site to the trusted list. Trust applies to commands only: `web_extract`
+  tools went and can add a site to the trusted list. Trust applies to commands only: `web_extract`
   and the browser always mark the chat.
 - After a web page, commands need confirmation, but editing files in the chat's writable folders does not (except
   the files closed while the mark is on).

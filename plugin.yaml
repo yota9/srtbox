@@ -1,10 +1,10 @@
 name: srtbox
-version: 0.42.0
+version: 0.43.0
 manifest_version: 2
 api_version: 1
 kind: backend
 description: >-
-  Version 0.42.0. Runs every terminal, execute_code and file-tool command of a Hermes chat inside Anthropic's sandbox-runtime
+  Version 0.43.0. Runs every terminal, execute_code and file-tool command of a Hermes chat inside Anthropic's sandbox-runtime
   on macOS. The home directory is hidden, only granted folders are visible, and a new site stays closed until you allow it.
 author: yota9
 license: MIT
@@ -76,6 +76,11 @@ config_schema:
     default: 60
     label: "Seconds to answer a sandbox question"
     description: "A question about a site, port, folder or file closes as a refusal when nobody answers in this time: 10 to 590 seconds. A chat can wait as long as it takes instead: the Wait for my answer box in the pane, or /sandbox wait on."
+  history_limit:
+    type: int
+    default: 100
+    label: "Entries in each history"
+    description: "How many commands, web searches, visited sites and opened files the pane keeps for a chat, each list on its own: 10 to 500. A plus after the number (100+) means there were more."
   web_tools:
     type: list
     default: []

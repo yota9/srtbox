@@ -23,8 +23,9 @@ EMPTY = {"terminal": None, "host": None, "search": None, "net_mode": None, "allo
          "mcp": {}, "mcp_seq": 0, "mcp_base": 0, "trusted_sites": [],
          "serve": [], "serve_until": {},  # ports where the chat may run a server; apart from "allow", which only lets it connect
          "search_in": None,  # the network mode "search" was chosen under; None once the mode was changed here since, except for "off"
-         "quiet": False,  # commands are not asked about after web content; the mark, and what else it does, stays
-         "quiet_mcp": False,  # the same for calls to MCP servers
+         "quiet": None,  # True: commands are not asked about after web content; the mark, and what else it does, stays. None: as in the settings
+         "quiet_mcp": None,  # the same for calls to MCP servers
+         "quiet_own": True,  # saved by a version where False means unticked here; before 0.45 it also meant never touched
          "patient": False,  # its questions wait for an answer as long as it takes, instead of closing as a refusal
          "instructions": ""}  # the user's words for the model, added to every message of the chat
 # What the user picked in the panel before the chat exists. Not a session id Hermes can issue.
@@ -40,7 +41,7 @@ _ARMED_FOR = 120  # seconds
 _USUAL = re.compile(r"local-.+|\d{8}_\d{6}_[0-9a-f]{6,32}")
 _PEOPLE = frozenset({None, "", "local", "unknown", "cli", "tui", "gui", "desktop", "webui", "acp", "oneshot", "tool"})
 _AUTOMATED = frozenset({"cron", "kanban", "a2a", "bot_room"})
-_STRICT = {"terminal": "approve", "host": "off", "net_mode": "whitelist", "project": "ro"}
+_STRICT = {"terminal": "approve", "host": "off", "net_mode": "whitelist", "project": "ro", "quiet": False, "quiet_mcp": False}
 
 
 def cause(taint: dict) -> str:
@@ -162,6 +163,8 @@ class Chats:
     def get(self, chat: str) -> dict[str, Any]:
         saved = self._state.get(self._key("chat", chat)) if chat else None
         data = {**copy.deepcopy(EMPTY), **(saved if isinstance(saved, dict) else {})}
+        if isinstance(saved, dict) and "quiet_own" not in saved:
+            data.update({k: data[k] or None for k in ("quiet", "quiet_mcp")})
         if self.strict(chat):
             data.update({k: v for k, v in _STRICT.items() if data[k] is None})
         # Rights given for ten minutes end here; every reader comes through this function.
@@ -189,7 +192,7 @@ class Chats:
     def draft_is_set(self) -> bool:
         data = self.get(DRAFT)
         return any(data[k] for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "project", "mcp", "trusted_sites",
-                                     "patient", "quiet", "quiet_mcp", "instructions"))
+                                     "patient", "instructions")) or any(data[k] is not None for k in ("quiet", "quiet_mcp"))
 
     def open_draft(self, key: str) -> None:
         """key: Hermes' own name for the chat being prepared. It changes with every "New chat", and the rights start over."""
@@ -322,6 +325,11 @@ class Chats:
             d["instructions"] = text
         self.update(chat, change)
 
+    def quiet(self, chat: str, what: str = "quiet") -> bool:
+        """Whether the questions after web content are off: about commands, or with "quiet_mcp" about MCP servers."""
+        own = self.get(chat)[what]
+        return own if isinstance(own, bool) else self._get_config("quiet_after_web", False) is True
+
     def set_quiet(self, chat: str, on: bool, what: str = "quiet") -> None:
         def change(d: dict) -> None:
             d[what] = bool(on)
@@ -359,13 +367,13 @@ class Chats:
         if saved and saved["id"] == server.id and saved["mode"] in SWITCH:
             return saved["mode"]
         if self.strict(chat):  # mostly nobody is there to answer: only what the user called safe, and only before web content
-            return "on" if common == "on" and self.mcp_safe(server) and (not data["taint"] or data["quiet_mcp"]) else "off"
+            return "on" if common == "on" and self.mcp_safe(server) and (not data["taint"] or self.quiet(chat, "quiet_mcp")) else "off"
         return "approve" if saved and saved["mode"] and common == "on" else common  # chosen for another program of that name
 
     def mcp_asks(self, chat: str, server: Any) -> bool:
         """Hidden instructions could send something out through a server, or change what it holds, a safe one too."""
         data, mode = self.get(chat), self.mcp(chat, server)
-        return mode == "approve" or mode == "on" and bool(data["taint"]) and not data["quiet_mcp"]
+        return mode == "approve" or mode == "on" and bool(data["taint"]) and not self.quiet(chat, "quiet_mcp")
 
     def mcp_seq(self, chat: str, server: Any) -> int:
         """Part of the key of an answer given in Hermes' window: moving the server's switch takes that answer back."""

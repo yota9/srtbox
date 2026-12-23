@@ -1,10 +1,10 @@
 name: srtbox
-version: 0.44.1
+version: 0.45.0
 manifest_version: 2
 api_version: 1
 kind: backend
 description: >-
-  Version 0.44.1. Runs every terminal, execute_code and file-tool command of a Hermes chat inside Anthropic's sandbox-runtime
+  Version 0.45.0. Runs every terminal, execute_code and file-tool command of a Hermes chat inside Anthropic's sandbox-runtime
   on macOS. The home directory is hidden, only granted folders are visible, and a new site stays closed until you allow it.
 author: yota9
 license: MIT
@@ -38,11 +38,6 @@ config_schema:
     default: []
     label: "Folders of all chats: write"
     description: "Same as “Folders of all chats” in the pane, with the Write right."
-  network_mode:
-    type: str
-    default: "manual"
-    label: "Network in new chats"
-    description: "manual — ask about every new site, off — closed, whitelist — allowed sites only, blacklist — all but blocked, all — every site."
   allow_domains:
     type: list
     default: []
@@ -68,11 +63,21 @@ config_schema:
     default: "approve"
     label: "Browser and computer control in new chats"
     description: "They run outside the sandbox. on — without asking, approve — ask, off — off."
+  network_mode:
+    type: str
+    default: "manual"
+    label: "Network in new chats"
+    description: "manual — ask about every new site, off — closed, whitelist — allowed sites only, blacklist — all but blocked, all — every site."
   search_mode:
     type: str
     default: "on"
     label: "Web search in new chats"
     description: "on — on, approve — ask before each search, off — off. Results mark the chat as having read web content. With the network off search is always closed; in whitelist mode it is off until you turn it on in the chat."
+  quiet_after_web:
+    type: bool
+    default: false
+    label: "Do not ask after web content"
+    description: "On (true) — the boxes “Do not ask about commands after the web” and “Do not ask about MCP after the web” are ticked in every chat where you did not set them yourself. Hidden instructions from a page could then run commands and call MCP servers without a question. The mark, the closed files and the questions about jobs, skills and memory stay. Background tasks keep asking."
   ask_seconds:
     type: int
     default: 60
@@ -98,11 +103,6 @@ config_schema:
     default: []
     label: "More files closed after web content"
     description: "Added to the built-in list at the end of this page: names inside writable folders that a chat marked as having read web content may not change, e.g. .continuerules."
-  node_path:
-    type: str
-    default: ""
-    label: "Path to Node 22.12 or newer"
-    description: "Empty — find it automatically."
   built_in_sandbox:
     type: str
     choices: ["built in"]
@@ -151,3 +151,8 @@ config_schema:
     default: "built in"
     label: "Built in: closed after web content"
     description: "AGENTS.md, CLAUDE.md, HERMES.md, .hermes.md, .cursorrules, .hermes, .agents, .cursor, .husky, .pre-commit-config.yaml, .github/workflows, .envrc. Names closed for writing in every writable folder while the chat is marked. Add more above."
+  node_path:
+    type: str
+    default: ""
+    label: "Path to Node 22.12 or newer"
+    description: "Empty — find it automatically."

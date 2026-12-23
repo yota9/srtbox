@@ -297,6 +297,7 @@ next command.
 | `safe_mcp` | empty | Trusted MCP servers: their answers do not mark a chat. Written by the pane, like `mcp_modes` |
 | `mcp_modes` | empty | MCP server modes for all chats. Written by the pane; do not edit by hand, it stores a fingerprint of each server's settings |
 | `language` | `auto` | Language of the pane, dialogs and `/sandbox`: `auto` (follows Hermes), `en`, `ru` |
+| `quiet_after_web` | `false` | `true` ticks *Do not ask about commands after the web* and *Do not ask about MCP after the web* in every chat where you did not set them yourself. This weakens the protection: hidden instructions from a page could then run commands and call MCP servers without a question. Background tasks and automated chats keep asking |
 | `ask_seconds` | `60` | How long a sandbox question waits for an answer before it closes as a refusal, 10 to 590 seconds |
 | `history_limit` | `100` | How many commands, web searches, visited sites and opened files the pane keeps for a chat, each list on its own, 10 to 500. `100+` on a button means there were more. After raising it, older rows come back when Hermes restarts |
 | `node_path` | empty | Node 22.12+; empty means find it automatically |
@@ -336,7 +337,7 @@ every chat without its own.
   that file comes with the repository and may start any program outside the sandbox.
 - After web content a server that is *On* asks too, a trusted one included: trust says that it brings in no text of
   strangers, not that it cannot send or change anything. *Do not ask about MCP after the web* (`/sandbox quiet mcp on`)
-  stops these questions in one chat.
+  stops these questions in one chat, the setting `quiet_after_web` in all.
 - An answer "for the whole session" covers that server in that chat.
 - Subagents have the rights of their chat. Background tasks (`/bg`, `/btw`, cron, kanban cards, API rooms) may call only trusted servers
   that are *On* for all chats, and only until they read web content.
@@ -375,7 +376,7 @@ is told of its result. While the mark is on, these are closed for writing in eve
 `AGENTS.md`, `CLAUDE.md`, `HERMES.md`, `.hermes.md`, `.cursorrules`, the folders `.hermes`, `.agents`, `.cursor`,
 `.husky` and `.github/workflows`, and the files `.pre-commit-config.yaml` and `.envrc` (case-insensitive). An answer
 "for the whole session" lasts until the chat reads something new. *Do not ask about commands after the web* under *Terminal*
-(`/sandbox quiet on`) stops the questions about terminal commands in one chat, after a warning. The mark, the closed
+(`/sandbox quiet on`) stops the questions about terminal commands in one chat, after a warning; the setting `quiet_after_web` does so in all. The mark, the closed
 files and the questions about jobs, skills and memory stay. *Remove the mark…* under *This chat* (`/sandbox trust`)
 removes the mark with all it does. Moving a switch to *On* does not.
 

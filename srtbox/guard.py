@@ -152,7 +152,7 @@ def make_hook(chats: Chats, active: Callable[[], bool], writable: Callable[[str,
             data = chats.get(chat)
             if data["taint"] and tool_name in CARD_TOOLS and (card := own_card()):
                 chats.mark_card(card)
-            elif data["taint"] and not (tool_name in SHELL_TOOLS and data.get("quiet")):
+            elif data["taint"] and not (tool_name in SHELL_TOOLS and chats.quiet(chat)):
                 decision = ask(tool_name, args, _hidden(data["taint"]),
                                f"{tag}:web{data['taint_seq']}", "The user can run /sandbox trust.")
         if (new or chats.is_web_tool(tool_name, args) and tool_name not in SEARCH_TOOLS) and (decision is None or decision["action"] != "block"):

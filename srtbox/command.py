@@ -101,12 +101,12 @@ class SandboxCommand:
         lines.append(f"{T('Поиск в интернете', 'Web search')}: {_sw(self._chats.search(chat, policy.net['mode']))}")
         lines.append(self._wait_line(chat))
         if data["taint"]:
-            what = T("команды терминала идут без вопросов, остальное требует подтверждения", "terminal commands run without asking, the rest needs confirmation") if data.get("quiet") else T("команды требуют подтверждения", "commands need confirmation")
+            what = T("команды терминала идут без вопросов, остальное требует подтверждения", "terminal commands run without asking, the rest needs confirmation") if self._chats.quiet(chat) else T("команды требуют подтверждения", "commands need confirmation")
             why = cause(data["taint"])
             lines.append(f"⚠ {why[0].upper()}{why[1:]}, {_ago(data['taint']['at'])}: {what}. {T('Снять', 'To remove')}: /sandbox trust")
-        elif data.get("quiet"):
+        elif self._chats.quiet(chat):
             lines.append(self._quiet_line(chat))
-        if data["quiet_mcp"]:
+        if self._chats.quiet(chat, "quiet_mcp"):
             lines.append(self._quiet_mcp_line(chat))
         lines.append(f"{T('Сеть', 'Network')}: {_net(policy.net['mode'])}")
         for key, label in (("allow", T("разрешены", "allowed")), ("deny", T("запрещены", "blocked"))):
@@ -175,12 +175,12 @@ class SandboxCommand:
         return self._quiet_line(chat)
 
     def _quiet_mcp_line(self, chat: str) -> str:
-        if self._chats.get(chat)["quiet_mcp"]:
+        if self._chats.quiet(chat, "quiet_mcp"):
             return T("После чтения веба: MCP-серверы без вопросов", "After web content: MCP servers are called without asking")
         return T("После чтения веба: вызовы MCP-серверов требуют подтверждения", "After web content: calls to MCP servers need confirmation")
 
     def _quiet_line(self, chat: str) -> str:
-        if self._chats.get(chat).get("quiet"):
+        if self._chats.quiet(chat):
             return T("После чтения веба: команды терминала без вопросов", "After web content: terminal commands run without asking")
         return T("После чтения веба: команды требуют подтверждения", "After web content: commands need confirmation")
 

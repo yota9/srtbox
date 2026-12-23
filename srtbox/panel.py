@@ -152,7 +152,7 @@ class Panel:
                          "files": [{"path": p, "mode": mode, "usable": usable(Path(p)), "on": p not in off, "own": p in own, "links": self._p.links.of(p)} for p, mode in common.items()],
                          "system": [{"path": str(p), "on": str(p) not in off} for p in SYSTEM], "macos": [str(p) for p in MACOS]}
         out["search"] = {"value": self._chats.search(chat, policy.net["mode"]), "own": self._chats.own_search(chat, policy.net["mode"]) is not None}
-        out["quiet"], out["quiet_mcp"] = bool(data.get("quiet")), bool(data.get("quiet_mcp"))
+        out["quiet"], out["quiet_mcp"] = self._chats.quiet(chat), self._chats.quiet(chat, "quiet_mcp")
         out["patient"], out["ask_seconds"] = bool(data.get("patient")), self._p.ask_seconds()
         out["instructions"] = data.get("instructions") or ""
         out["commands"] = [{**c, "id": _id(c["target"]), "target": c["target"][:_ROW], "cut": len(c["target"]) > _ROW} for c in self._p.commands.of(chat)]
@@ -200,7 +200,7 @@ class Panel:
         for raw in [i for i in ids if isinstance(i, str) and 0 < len(i) <= 200][:300]:
             chat = self._chats.resolve(raw)
             data = self._chats.get(chat)
-            out[raw] = {"terminal": self._chats.terminal(chat), "host": self._chats.host(chat), "net": data["net_mode"] or mode, "taint": bool(data["taint"]), "quiet": bool(data.get("quiet"))}
+            out[raw] = {"terminal": self._chats.terminal(chat), "host": self._chats.host(chat), "net": data["net_mode"] or mode, "taint": bool(data["taint"]), "quiet": self._chats.quiet(chat)}
         return {"badges": out, "language": lang.chosen()}
 
     def check(self, params: dict, *, session_id: str | None = None, **_: Any) -> dict:

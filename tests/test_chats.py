@@ -416,6 +416,18 @@ class Questions(Case):
         self.box("terminal approve"); self.assertEqual(gate("terminal", command="true")["action"], "approve", "the user's own choice to be asked wins"); self.box("terminal default")
         self.assertIn("подтверждения", self.box("quiet off")); self.assertEqual(gate("terminal", command="true")["action"], "approve"); self.box("quiet on"); self.assertFalse(rpc("change", action="reset")["quiet"]); self.assertIn("Нужно", self.box("quiet maybe"))
         self.assertFalse(rpc("change", action="quiet", value="yes")["quiet"], "only a plain yes turns it on")
+    def test_no_questions_after_web_by_default(self):
+        rpc = lambda name="get", sid=self.sid, **k: mgr._plugin_rpc_methods[f"plugin.srtbox.policy.{name}"](k, session_id=sid); both = lambda sid=self.sid: (rpc(sid=sid)["quiet"], rpc(sid=sid)["quiet_mcp"])
+        gate = lambda tool="terminal", sid=self.sid, **args: mgr._hooks["pre_tool_call"][0](tool_name=tool, args=args or {"command": "true"}, session_id=sid); chats = provider.chats
+        self.sh("true"); chats.taint(self.sid, "web_search"); self.assertEqual(both(), (False, False)); self.assertTrue(gate())
+        S.write_config({**BASE, "quiet_after_web": True}); self.assertEqual(both(), (True, True), "a chat that has saved rights follows the setting too"); self.assertIsNone(gate()); self.assertIn("без вопросов", self.box("status"))
+        self.assertTrue(rpc("badges", ids=[self.sid])["badges"][self.sid]["quiet"]); self.assertTrue(gate("memory", action="add", content="x"), "what outlives the chat still asks")
+        rpc("change", action="quiet", value=False); self.assertEqual(both(), (False, True), "unticked here, and each on its own"); self.assertTrue(gate()); rpc("change", action="quiet_mcp", value=False); self.assertEqual(both(), (False, False))
+        rpc("change", action="reset"); self.assertEqual(both(), (True, True)); S.write_config(BASE); self.assertEqual(both(), (False, False), "the setting was not copied into the chat")
+        for wrong in ("yes", 1, None, [True]): S.write_config({**BASE, "quiet_after_web": wrong}); self.assertEqual(both(), (False, False), "only a plain true")
+        S.write_config({**BASE, "quiet_after_web": True}); chats.taint("cron_nightly", "web_search"); self.assertEqual((chats.quiet("cron_nightly"), chats.quiet("cron_nightly", "quiet_mcp")), (False, False), "a background task keeps its strict rights"); self.assertTrue(gate(sid="cron_nightly"))
+        key = chats._key("chat", "local-before"); chats._state.set(key, {"quiet": False, "quiet_mcp": True}); S.write_config(BASE); self.assertEqual(both("local-before"), (False, True)); S.write_config({**BASE, "quiet_after_web": True}); self.assertEqual(both("local-before"), (True, True), "saved by an older version: False was never a choice")
+        chats.open_draft("one"); self.assertFalse(chats.draft_is_set()); chats.set_quiet("draft:new", False); self.assertTrue(chats.draft_is_set(), "unticked before the first message"); chats.arm(); chats.adopt("local-fresh", reason="create"); self.assertEqual(both("local-fresh"), (False, True)); chats.clear_draft()
     def test_search_follows_the_network_mode(self):
         rpc = lambda **k: mgr._plugin_rpc_methods["plugin.srtbox.policy.change"](k, session_id=self.sid)["search"]["value"]; net = lambda mode: rpc(action="net_mode", value=mode); pick = lambda value: rpc(action="search", value=value)
         self.assertEqual([net(m) for m in ("off", "whitelist", "manual", "blacklist", "all", "whitelist", "all", "default")], ["off", "off", "on", "on", "on", "off", "on", "on"])

@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import audit, lang, picker
+from . import audit, lang, live, picker
 from .asking import TEMPORARY, looks_secret
 from .chats import DRAFT, Chats, usable
 from .policy import MACOS, SYSTEM, PolicyError, check_host, clean_host, linked, real
@@ -156,7 +156,7 @@ class Panel:
         out["quiet"], out["quiet_mcp"] = self._chats.quiet(chat), self._chats.quiet(chat, "quiet_mcp")
         out["patient"], out["ask_seconds"] = bool(data.get("patient")), self._p.ask_seconds()
         out["instructions"] = data.get("instructions") or ""
-        out["commands"] = [{**c, "id": _id(c["target"]), "target": c["target"][:_ROW], "cut": len(c["target"]) > _ROW} for c in self._p.commands.of(chat)]
+        out["commands"] = [self._command_row(chat, c, {j.get("run") for j in out["jobs"]}) for c in self._p.commands.of(chat)]
         out["searches"] = self._p.searches.of(chat)
         out["opened"] = self._p.opened.of(chat)
         out["visits"] = [{**v, "trusted": self._chats.trusted_site(chat, v["target"])} for v in self._p.visits.of(chat)]
@@ -187,6 +187,27 @@ class Panel:
         """The whole text of a command in the chat's history: `get` sends only its beginning. None when it is no longer there."""
         chat = self._chat(params, session_id)
         return {"text": next((c["target"] for c in self._p.commands.of(chat) if _id(c["target"]) == params.get("id")), None)}
+
+    def _command_row(self, chat: str, c: dict, running: set) -> dict:
+        """A row of the command history. `output`: what it printed can still be shown. `ended`, for a background one: its exit
+        code, or empty when it left none, since it was stopped from outside; missing while it runs and when nothing is known of it."""
+        run = (c.get("more") or {}).get("run")
+        row = {**c, "id": _id(c["target"]), "target": c["target"][:_ROW], "cut": len(c["target"]) > _ROW, "run": run, "output": self._p.has_output(chat, run)}
+        row.pop("more", None)
+        if c["reason"] == "background" and row["output"] and run not in running:
+            row["ended"] = self._p.exit_code(chat, run) or ""
+        return row
+
+    def output(self, params: dict, *, session_id: str | None = None, **_: Any) -> dict:
+        """What a command of this chat has printed so far. *seen*: the mark of the last answer; with no change since, no text."""
+        chat, run = self._chat(params, session_id), params.get("run")
+        try:
+            got = self._p.output(chat, run)
+        except OSError as exc:
+            raise PolicyError(f"the output cannot be read: {exc}") from None
+        if got is None:
+            return {"known": False}
+        return {"known": True, "exit": self._p.exit_code(chat, run), "mark": got[1], **({} if got[1] == params.get("seen") else {"text": live.screen(got[0])})}
 
     def badges(self, params: dict, **_: Any) -> dict:
         """Sidebar marks for many chats at once: the state of switches only, no paths and no sites."""
@@ -430,6 +451,7 @@ class Panel:
             self._p.opened.forget(chat)
         elif action == "clear_commands":
             self._p.commands.forget(chat)
+            self._p.forget_outputs(chat, {j.get("run") for j in self._p.jobs(chat)})
         elif action == "clear_searches":
             self._p.searches.forget(chat)
         elif action == "clear_denials":

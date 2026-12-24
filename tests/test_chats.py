@@ -99,6 +99,11 @@ class Grants(Case):
         self.assertIn("нет сессии", slash("status"))
 
 
+def mock_name(env, chat, run, name):
+    from unittest import mock
+    return mock.patch.dict(provider._outputs, {run: (chat, (env.scratch.name, name))})
+
+
 class PanelRpc(Case):
     def rpc(self, name, sid=None, **params): return mgr._plugin_rpc_methods[f"plugin.srtbox.policy.{name}"](params, session_id=sid or self.sid)
     def refuse(self, **params):
@@ -120,6 +125,47 @@ class PanelRpc(Case):
     def test_project_is_known_before_the_first_command(self):
         p = lambda sid, **k: (lambda x: x and {"path": x["path"]})(self.rpc("get", sid=sid, **k)["project"]); self.assertIsNone(p("new-chat")); self.assertEqual(p("new-chat", cwd=str(PROJ)), {"path": str(PROJ)}); self.assertEqual(p("new-chat", cwd=str(S.HH)), {"path": None}, "Hermes' own folder is nobody's project")
         st = provider.store; st.open("session:agent:main:local:dm:ran-before", str(PROJ), provider.settings(), opened=True); self.assertEqual(p("ran-before", cwd=str(EXTRA)), {"path": str(PROJ)}); st.forget(["ran-before"])
+    def output(self, run, **k): return self.rpc("output", run=run, **k)
+    def test_output_of_a_running_command(self):
+        import threading; seen = []
+        def until(ready, ms=15000):
+            for _ in range(ms // 100):
+                if got := ready(): return got
+                time.sleep(0.1)
+        def look():
+            j = until(lambda: next((j for j in self.rpc("get")["jobs"] if j["kind"] == "command"), None))
+            a = until(lambda: "oops" in (got := self.output(j["run"]))["text"] and got)
+            seen.extend([j, a, until(lambda: "second" in (got := self.output(j["run"], seen=a["mark"])).get("text", "") and got), self.output(j["run"], sid="local-other")])
+        t = threading.Thread(target=look); t.start(); out = self.sh("printf '\\033[31mred\\033[0m\\n10%%\\r20%%\\r\\n'; echo oops >&2; sleep 3; echo second; sleep 3"); t.join()
+        j, first, later, other = seen; self.assertTrue(j["output"]); self.assertEqual(first["text"].strip(), "red\n20%\noops"); self.assertIn("second", later["text"]); self.assertEqual(other, {"known": False}, "another chat's")
+        self.assertIn("second", out); end = self.output(j["run"]); self.assertIn("second", end["text"], "still readable after the end"); self.assertNotIn("CWD", end["text"]); self.assertNotIn("text", self.output(j["run"], seen=end["mark"]))
+        self.assertEqual(end["exit"], "0"); row = self.rpc("get")["commands"][0]; self.assertEqual((row["run"], row["output"]), (j["run"], True)); self.assertNotIn("more", row); self.assertNotIn("ended", row)
+        for bad in (None, "", 5, "nope", ["x"]): self.assertEqual(self.output(bad), {"known": False})
+        self.rpc("change", action="clear_commands"); self.assertEqual(self.output(j["run"]), {"known": False}, "gone with the list")
+    def test_a_background_process_shows_how_it_ended(self):
+        row = lambda what: next(c for c in self.rpc("get")["commands"] if what in c["target"])
+        self.run_(("terminal", {"command": "echo bye; sleep 3; exit 7", "background": True}), ("terminal", {"command": "echo hi; sleep 200", "background": True}))
+        self.assertNotIn("ended", row("exit 7")); time.sleep(4.5); r = row("exit 7"); self.assertEqual((r["ended"], r["output"]), ("7", True)); self.assertEqual(self.output(r["run"])["exit"], "7")
+        self.assertNotIn("ended", row("sleep 200")); self.rpc("change", action="stop"); time.sleep(1); self.assertIn("ended", row("sleep 200"))
+        with provider._outputs_lock: provider._outputs.clear()  # a restart: the log and the code are on disk, the history knows where
+        [j.forget(self.sid) for j in (provider.commands, provider.opened, provider.visits)]; provider._restore_journals(); r = row("exit 7"); self.assertEqual(r["ended"], "7"); self.assertIn("bye", self.output(r["run"])["text"])
+        self.assertEqual(self.output(r["run"], sid="local-other"), {"known": False})
+    def test_output_of_a_background_process(self):
+        from hermes_plugins.srtbox.srtbox import live
+        fake = "> /tmp/x.log 2>&1; rc=$?; "; self.run_(("terminal", {"command": f"echo '{fake}'; echo err >&2; for i in 1 2 3 4 5 6; do echo line $i; sleep 1; done; sleep 60", "background": True}))
+        time.sleep(1.5); j = self.rpc("get")["jobs"][0]; self.assertTrue(j["output"], j); a = self.output(j["run"]); self.assertIn("err\nline 1", a["text"]); self.assertIn(fake, a["text"]); self.assertNotIn("line 6", a["text"])
+        time.sleep(5.5); self.assertIn("line 6", self.output(j["run"], seen=a["mark"])["text"])
+        env = provider.find_env(self.sid); log = env.scratch / "tmp" / provider._outputs[j["run"]][1][1]; secret = S.HH / "output-secret"; secret.write_text("SECRET"); self.addCleanup(secret.unlink)
+        log.unlink(); self.assertEqual(self.output(j["run"])["text"], ""); log.symlink_to(secret)
+        with self.assertRaises(Exception) as e: self.output(j["run"])
+        self.assertNotIn("SECRET", str(e.exception)); log.unlink(); os.mkfifo(log)
+        with self.assertRaises(Exception): self.output(j["run"])
+        log.unlink(); log.write_text("first line\n" + "x" * 99 + "\n" + "y\n" * live.MAX_BYTES); t = self.output(j["run"])["text"]; self.assertLessEqual(len(t), live.MAX_BYTES + 2); self.assertTrue(t.startswith("…\ny\n"), t[:20])
+        log.unlink(); real = env.scratch / "tmp"; real.rename(env.scratch / "tmp2"); real.symlink_to(S.HH)  # the folder itself swapped for a link
+        try:
+            with mock_name(env, self.sid, j["run"], secret.name), self.assertRaises(Exception): self.output(j["run"])
+        finally: real.unlink(); (env.scratch / "tmp2").rename(real)
+        self.rpc("change", action="stop")
     def test_processes(self):
         jobs = lambda: self.rpc("get")["jobs"]; self.run_(("terminal", {"command": "sleep 300 && echo \"it's\"", "background": True}), ("terminal", {"command": "sleep 302 | cat", "background": True}), ("execute_code", {"code": "print(1)"}))
         j = jobs(); self.assertEqual([(x["kind"], x["command"]) for x in j][1:], [("background", "sleep 302 | cat"), ("background", "sleep 300 && echo \"it's\"")], j); self.assertEqual(j[0]["kind"], "python")

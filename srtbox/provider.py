@@ -27,7 +27,7 @@ from typing import Any, Callable
 from agent.terminal_env_provider import TerminalEnvironmentProvider
 from terminal_backends.environment import BaseEnvironment
 
-from . import audit
+from . import audit, live
 from .links import Links
 from .broker_client import BROKER_MAIN, ROOT, BrokerClient, BrokerError, find_node
 from .chats import SWITCH, Chats
@@ -66,6 +66,7 @@ _TAG = re.compile(r"# srtbox ([0-9a-f]{32})\n")
 _NET_DENY = re.compile(r"network-outbound (\S+) \((.*)\)\s*$")
 _PORT_DENY = re.compile(r"network-outbound remote:\*:(\d+)\s*$")
 _WATCH_SECONDS = 3
+_KEEP_OUTPUTS = 60  # commands whose output stays in memory, over all chats: Hermes' own capture, some 50 KB at most
 _STOP_GRACE = 3.0  # seconds a process the user stopped has to end by itself, before SIGKILL
 _HOST_PORT = re.compile(r"(\[[0-9a-fA-F:.]+\]|[\w.-]+):(\d{2,5})\b")  # host:port in a URL or a setting
 _LOOPBACK_HOW = ("listening on 127.0.0.1 only: python3 -m http.server --bind 127.0.0.1, vite or npm run dev -- --host 127.0.0.1; "
@@ -173,7 +174,7 @@ class SrtboxEnvironment(BaseEnvironment):
         self._sids: set[int] = set()
         # Every command carries it in its environment, so a process that left its session (setsid) is still found and stopped.
         self._mark = uuid.uuid4().hex
-        self._labels: dict[str, tuple[str, str]] = {}  # command id → what it is, until it is started
+        self._labels: dict[str, tuple[str, str, str]] = {}  # command id → what it is and its log file, until it is started
         self._jobs: dict[int, dict] = {}  # session of a started command → the same, and since when
         self._kernel_fs: dict[int, dict] = {}
         self._closed = False
@@ -287,16 +288,24 @@ class SrtboxEnvironment(BaseEnvironment):
             [BASH, "-c", wrapped], env=child_env(policy, self.workspace, self.scratch), cwd=str(self.scratch), text=True,
             encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL, start_new_session=True)
-        kind, text = self._labels.pop(cmd_id, ("service", ""))
+        kind, text, log = self._labels.pop(cmd_id, ("service", "", ""))
         if kind == "background":
             self._background_cmds[cmd_id] = None
             while len(self._background_cmds) > 300:
                 self._background_cmds.pop(next(iter(self._background_cmds)))
-        self._jobs[proc.pid] = {"kind": kind, "command": text.strip()[:300], "at": int(time.time())}
+        self._jobs[proc.pid] = {"kind": kind, "command": text.strip()[:300], "at": int(time.time()), "run": cmd_id}
         self._sids.add(proc.pid)
+        if log:
+            self._provider.keep_output(self._chat, cmd_id, (self.scratch.name, log))
         if kind in ("background", "python"):
             self._provider._announce(self._chat)
         return proc
+
+    def _wait_for_process(self, proc, *args, output=None, **kwargs) -> dict:
+        job = self._jobs.get(proc.pid, {})
+        if output is not None and job.get("kind") == "command":
+            self._provider.keep_output(self._chat, job["run"], output)
+        return super()._wait_for_process(proc, *args, output=output, **kwargs)
 
     def _run_bash(self, cmd_string: str, *, login: bool = False, timeout: int = 120, stdin_data: str | None = None):
         proc = self._spawn(cmd_string, stdin_data)
@@ -362,6 +371,7 @@ class SrtboxEnvironment(BaseEnvironment):
                     logger.debug("srtbox: %s is not open to this chat, starting in %s", cwd, self.start_dir)
                 cwd = "" if not cwd and Path(self.cwd).is_dir() else str(self.start_dir)
             self._local.label = describe(command, bool(kwargs.get("bounded_capture")))
+            self._local.log = live.log_of(command, self.scratch / "tmp") if self._local.label[0] == "background" else ""
             started = time.time()
             result = super().execute(command, cwd=cwd, **kwargs)
         except (BrokerError, PolicyError, OSError) as exc:
@@ -377,7 +387,9 @@ class SrtboxEnvironment(BaseEnvironment):
                 result["output"] = "\n".join([str(result.get("output", "")).rstrip(), *dict.fromkeys(stopped)])
         kind, text = getattr(self._local, "label", ("service", ""))
         if kind in ("command", "background") and text.strip():
-            self._provider.commands.add(self._chat, "command", text.strip(), "background" if kind == "background" else str(result.get("returncode")))
+            run = getattr(self._local, "cmd_id", "")
+            more = {"run": run, **({"folder": self.scratch.name, "log": self._local.log} if self._local.log else {})}
+            self._provider.commands.add(self._chat, "command", text.strip(), "background" if kind == "background" else str(result.get("returncode")), more)
         return result
 
     def _note_outputs(self, policy: Policy, started: float) -> None:
@@ -396,7 +408,7 @@ class SrtboxEnvironment(BaseEnvironment):
     def _wrap_command(self, command: str, cwd: str, *, cwd_fallback: bool = False) -> str:
         # execute() builds the script on the caller's thread and spawns it on another; the tag ties the two together.
         self._local.cmd_id = cmd_id = uuid.uuid4().hex
-        self._labels[cmd_id] = getattr(self._local, "label", ("service", ""))
+        self._labels[cmd_id] = (*getattr(self._local, "label", ("service", "")), getattr(self._local, "log", ""))
         return f"# srtbox {cmd_id}\n{super()._wrap_command(command, cwd, cwd_fallback=cwd_fallback)}"
 
     def _explain(self, result: dict, command: str) -> None:
@@ -668,7 +680,7 @@ class SrtboxEnvironment(BaseEnvironment):
         for sid in set(self._jobs) - set(living):
             if now - self._jobs[sid]["at"] > 60:
                 self._jobs.pop(sid, None)
-        found = [{"id": sid, **job} for sid in living if (job := self._jobs.get(sid)) and (job["kind"] != "service" or now - job["at"] > 10)]
+        found = [{"id": sid, **job, "output": self._provider.has_output(self._chat, job.get("run"))} for sid in living if (job := self._jobs.get(sid)) and (job["kind"] != "service" or now - job["at"] > 10)]
         if found and self._watching:  # only a chat with a server port can have a server
             ports: dict[int, set[int]] = {}
             for pid, port, _, proto in served(self._owner()):
@@ -788,6 +800,8 @@ class SrtboxProvider(TerminalEnvironmentProvider):
         self.denials = Denials(self._announce, event="refused")
         self.visits = Denials(self._announce, keep=self.history_limit, event="reached")  # sites the chat reached, newest first
         self.opened = Denials(self._announce, keep=self.history_limit, event="opened")  # files the file tools were given, newest first
+        self._outputs: dict[str, tuple[str, Any]] = {}  # run → (chat, where its output is), the newest few
+        self._outputs_lock = threading.Lock()
         self.commands = Denials(self._announce, keep=self.history_limit, event="ran", size=20_000)  # the terminal's commands and how they ended
         self.searches = Denials(self._announce, keep=self.history_limit, event="searched")  # web searches and the links they found
         self.links = Links(self._announce)  # hard links from open folders to files outside them
@@ -1068,6 +1082,48 @@ class SrtboxProvider(TerminalEnvironmentProvider):
     def jobs(self, chat: str) -> list[dict]:
         return [job for env in self.envs_of(chat) for job in env.jobs()]
 
+    # --- what commands printed, by the id of the run ---
+    def keep_output(self, chat: str, run: str, source: Any) -> None:
+        """source: what Hermes collects of a command, or (folder, log file) of a background one."""
+        with self._outputs_lock:
+            self._outputs[run] = (chat, source)
+            while len(self._outputs) > _KEEP_OUTPUTS:
+                self._outputs.pop(next(iter(self._outputs)))
+
+    def _source(self, chat: str, run: Any) -> Any:
+        kept = self._outputs.get(run) if isinstance(run, str) else None
+        if kept is not None:
+            return kept[1] if kept[0] == chat else None
+        # A background one is on disk, so it outlives a restart: the chat's history knows where.
+        more = next((m for c in self.commands.of(chat) if (m := c.get("more") or {}).get("run") == run and run), {})
+        return (more["folder"], more["log"]) if more.get("log") and more.get("folder") else None
+
+    def has_output(self, chat: str, run: Any) -> bool:
+        source = self._source(chat, run)
+        return live.exists(self.store.chats / source[0] / "tmp", source[1]) if isinstance(source, tuple) else source is not None
+
+    def output(self, chat: str, run: Any) -> tuple[str, str] | None:
+        """What this run has printed so far, and a mark that changes with it. None: not kept. Raises OSError."""
+        source = self._source(chat, run)
+        if source is None:
+            return None
+        try:
+            return live.tail(self.store.chats / source[0] / "tmp", source[1]) if isinstance(source, tuple) else live.captured(source)
+        except FileNotFoundError:  # not made yet, or cleared away
+            return "", ""
+
+    def exit_code(self, chat: str, run: Any) -> str | None:
+        """How a run ended, as far as it is known."""
+        source = self._source(chat, run)
+        if isinstance(source, tuple):
+            return live.exit_code(self.store.chats / source[0] / "tmp", source[1])
+        return next((c["reason"] for c in self.commands.of(chat) if (c.get("more") or {}).get("run") == run and run), None)
+
+    def forget_outputs(self, chat: str, but: set[str] = frozenset()) -> None:
+        with self._outputs_lock:
+            for run in [r for r, (c, _) in self._outputs.items() if c == chat and r not in but]:
+                del self._outputs[run]
+
     def stop_jobs(self, chat: str, ident: int | None = None) -> int:
         return sum(env.stop_jobs() if ident is None else env.stop_job(ident) for env in self.envs_of(chat))
 
@@ -1082,6 +1138,7 @@ class SrtboxProvider(TerminalEnvironmentProvider):
             self.visits.forget(chat)
             self.opened.forget(chat)
             self.commands.forget(chat)
+            self.forget_outputs(chat)
             self.searches.forget(chat)
             self.asker.forget(chat)
             for env in self.envs_of(chat):

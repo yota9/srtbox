@@ -336,3 +336,40 @@ test('a history that dropped older rows shows a plus, and its window names the l
   await p.until('последние 40.')
   assert.deepEqual(p.errors, [])
 })
+
+test('a click on a process shows its output as it comes, and keeps it after the end', async () => {
+  const p = await pane(), row = name => [...p.w.document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === `Показать вывод: ${name}`)
+  assert.equal([...p.w.document.querySelectorAll('button[aria-label^="Показать вывод"]')].length, 2, 'execute_code has none')
+  row('npm run build').click()
+  await p.until('vite build')
+  p.w.S.printed[11] += 'built in 2.31s'
+  await p.until('built in 2.31s')
+  assert.ok(p.text().includes('Работает'))
+  p.w.S.jobs = p.w.S.jobs.filter(j => j.id !== 11); p.w.S.printed[11] += ' last words'; p.w.S.exits[11] = '0'
+  await p.until('Завершён: выполнена, код 0')
+  await p.until('last words')
+  const n = p.calls('policy.output').length
+  await new Promise(r => setTimeout(r, 1500))
+  assert.equal(p.calls('policy.output').length, n, 'asked no more')
+  p.w.document.querySelector('[role=dialog]').dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await new Promise(r => setTimeout(r, 300))
+  row('cd /Users/me/src/weather-app && npm run dev -- --port 5173').click()
+  await p.until('Пока ничего не напечатано')
+  assert.deepEqual(p.errors, [])
+})
+
+test('the command history: the output while it is kept, and how a background command ended', async () => {
+  const p = await pane(), button = name => [...p.w.document.querySelectorAll('[role=dialog] button')].find(b => b.getAttribute('aria-label') === `Показать вывод: ${name}`)
+  await p.click('История команд: 4')
+  await p.until('в фоне: ошибка, код 1')
+  assert.ok(button('npm run build') && !button('git status'), 'only where it is kept')
+  p.w.S.commands.find(c => c.id === 'dev').ended = ''
+  await p.until('в фоне: остановлена')
+  button('npm run build').click()
+  await p.until('error TS2322')
+  await p.until('Завершён: ошибка, код 2')
+  p.w.document.activeElement.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await new Promise(r => setTimeout(r, 300))
+  assert.ok(!p.text().includes('error TS2322') && p.text().includes('git status'), 'back to the list')
+  assert.deepEqual(p.errors, [])
+})

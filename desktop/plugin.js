@@ -158,8 +158,15 @@ const Copyable = ({ text, children, className = '' }) => jsx('button', {
 })
 
 // on: a rule of all chats, with a checkbox for whether this chat follows it.
-function Row({ title, note, warn, children, copyText, on, onToggle, locked }) {
+// onOpen: a click on the text opens more about it.
+function Row({ title, note, warn, children, copyText, on, onToggle, locked, onOpen, openLabel }) {
   const boxed = on !== undefined
+  if (onOpen) {
+    return div('flex min-w-0 items-center gap-2', jsxs('button', {
+      type: 'button', title: openLabel, onClick: onOpen, 'aria-label': `${openLabel}: ${title}`, className: 'min-w-0 flex-1 cursor-pointer rounded text-left hover:bg-(--chrome-action-hover)',
+      children: [jsx('div', { className: 'text-xs break-all', children: title }), note && jsx('div', { className: muted, children: note })]
+    }), children)
+  }
   return jsxs(boxed ? 'label' : 'div', { className: `flex min-w-0 items-center gap-2${boxed && !locked ? ' cursor-pointer' : ''}`, children: [
     boxed && jsx('input', { type: 'checkbox', className: 'accent-(--ui-accent)', checked: on, disabled: locked, onChange: () => onToggle(!on), 'aria-label': `${title}: ${T('действует в этом чате', 'applies in this chat')}` }),
     div('min-w-0 flex-1', copyText ? jsx(Copyable, { text: copyText, className: 'text-xs break-all', children: title }) : jsx('div', { className: `text-xs break-all${on === false ? ' line-through opacity-60' : ''}`, children: title }) /* whole path: rights are given by it */,
@@ -385,8 +392,8 @@ function Visits({ visits, change }) {
     visits.length > 0 && jsx('div', { children: small(T('Очистить список', 'Clear the list'), () => change({ action: 'clear_visits' }), 'text') }))
 }
 
-function Window({ open, onClose, title, hint, children }) {
-  return jsx(Dialog, { open, onOpenChange: next => next || onClose(), children: jsxs(DialogContent, { className: 'max-h-[80vh] overflow-y-auto', children: [
+function Window({ open, onClose, title, hint, children, style }) {
+  return jsx(Dialog, { open, onOpenChange: next => next || onClose(), children: jsxs(DialogContent, { className: 'max-h-[80vh] overflow-y-auto', style, children: [
     jsxs(DialogHeader, { children: [jsx(DialogTitle, { children: title }), jsx(DialogDescription, { children: hint })] }),
     children
   ] }) })
@@ -644,7 +651,7 @@ const ENDED = code => (code === 'background' ? T('запущена в фоне',
 const portNote = p => `${T('порт', 'port')} ${p.port} ${p.until ? till(p.until) : T('для этого чата', 'for this chat')}`
 
 // A command of the history. A long one shows four lines and an arrow that opens the rest; the list carries only its beginning.
-function Command({ command: c, whole }) {
+function Command({ command: c, whole, show }) {
   const [open, setOpen] = useState(false)
   const [full, setFull] = useState(null)
   const [long, setLong] = useState(false)
@@ -675,34 +682,85 @@ function Command({ command: c, whole }) {
       jsx('button', { type: 'button', onClick: take, title: T('Скопировать', 'Copy'), 'aria-label': `${T('Скопировать', 'Copy')}: ${c.target}`,
         className: 'w-full cursor-pointer rounded text-left hover:bg-(--chrome-action-hover)',
         children: jsx('div', { ref: box, className: `${open ? '' : 'line-clamp-4 '}font-mono text-xs break-all whitespace-pre-wrap`, children: open ? full ?? c.target : c.target }) }),
-      div(muted, `${ENDED(c.reason)} · ${ago(c.at)}${c.count > 1 ? ` · ×${c.count}` : ''}`)),
+      div(muted, `${c.ended === undefined ? ENDED(c.reason) : `${T('в фоне', 'in the background')}: ${c.ended ? ENDED(c.ended) : T('остановлена', 'stopped')}`} · ${ago(c.at)}${c.count > 1 ? ` · ×${c.count}` : ''}`)),
     // The arrow stays in sight, below the window's cross, while a long script scrolls; its place is kept in every row, so the text does not jump.
-    jsx('div', { className: 'shrink-0', style: { width: '1.5rem', position: 'sticky', top: '2rem' }, children: (open || long || c.cut) && jsx(Button, { size: 'xs', variant: 'text', onClick: toggle, title: label, 'aria-label': label, 'aria-expanded': open, children: jsx(Codicon, { name: open ? 'chevron-up' : 'chevron-down', size: '0.875rem' }) }) }))
+    jsxs('div', { className: 'flex shrink-0 justify-end', style: { width: '3rem', position: 'sticky', top: '2rem' }, children: [
+      c.output && jsx(Button, { size: 'xs', variant: 'text', onClick: show, title: T('Показать вывод', 'Show the output'), 'aria-label': `${T('Показать вывод', 'Show the output')}: ${c.target}`, children: jsx(Codicon, { name: 'output', size: '0.875rem' }) }),
+      jsx('div', { style: { width: '1.5rem' }, children: (open || long || c.cut) && jsx(Button, { size: 'xs', variant: 'text', onClick: toggle, title: label, 'aria-label': label, 'aria-expanded': open, children: jsx(Codicon, { name: open ? 'chevron-up' : 'chevron-down', size: '0.875rem' }) }) })] }))
 }
 
-function Jobs({ jobs, commands, over, limit, change, reload, whole }) {
+// What a process prints, asked for every second while the window is open. The text stays when the process has ended.
+function Output({ job, running, printed, onClose }) {
+  const [text, setText] = useState(null)
+  const [failed, setFailed] = useState('')
+  const [code, setCode] = useState(null)
+  const box = useRef(null)
+  const follow = useRef(true) // until the user scrolls up
+  const mark = useRef()
+  useEffect(() => {
+    let timer, closed = false
+    const look = async () => {
+      try {
+        const got = await printed(job.run, mark.current)
+        if (closed) return
+        setFailed(got.known ? '' : T('он уже не хранится', 'it is no longer kept'))
+        setCode(got.exit ?? null)
+        if (got.text !== undefined) { mark.current = got.mark; setText(got.text) }
+      } catch (e) {
+        if (closed) return
+        setFailed(reason(e))
+      }
+      if (running) timer = setTimeout(look, 1000) // after the answer, so slow ones do not pile up
+    }
+    void look() // once more when it has ended: its last lines
+    return () => { closed = true; clearTimeout(timer) }
+  }, [job.run, running])
+  useEffect(() => { if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight }, [text])
+  const onScroll = ({ currentTarget: el }) => { follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24 }
+  return jsx(Window, {
+    open: true, onClose, title: T('Вывод процесса', 'Process output'), style: { width: 'min(92vw, 56rem)', maxWidth: 'none' },
+    hint: T('stdout и stderr вместе, обновляется раз в секунду. У длинного вывода показана только часть. Некоторые программы печатают порциями, их строки появятся с задержкой.',
+      'stdout and stderr together, updated every second. Of a long output only a part is shown. Some programs print in portions, so their lines come late.'),
+    children: div('flex min-w-0 flex-col gap-2',
+      jsx('div', { className: 'line-clamp-2 font-mono text-xs break-all', title: job.command, children: job.command }),
+      jsx('pre', {
+        ref: box, onScroll, tabIndex: 0, 'aria-label': T('Вывод процесса', 'Process output'), style: { height: '50vh' },
+        className: 'overflow-y-auto rounded border border-(--ui-stroke-secondary) p-2 font-mono text-xs break-words whitespace-pre-wrap',
+        children: text || jsx('span', { className: muted, children: text === null ? '' : T('Пока ничего не напечатано.', 'Nothing printed yet.') })
+      }),
+      div('flex items-center justify-between gap-2',
+        div(muted, failed ? `${T('Вывод не прочитан', 'The output was not read')}: ${failed}` : running ? `${T('Работает', 'Running')} · ${lasts(job.at)}` : code === null ? T('Процесс завершён', 'The process has ended') : `${T('Завершён', 'Ended')}: ${ENDED(code)}`),
+        small(T('Скопировать всё', 'Copy all'), () => copy(text ?? ''), 'text')))
+  })
+}
+
+function Jobs({ jobs, commands, over, limit, change, reload, whole, printed }) {
   const [open, setOpen] = useState(false)
+  const [shown, setShown] = useState(null) // the job whose output is open: kept here, since its row goes when it ends
   const stop = async id => {
     if (await change({ action: 'stop', ...(id === undefined ? {} : { id }) })) setTimeout(reload, 400) // the killed ones take a moment to go
   }
   return jsxs(Section, {
-    title: T('Процессы чата', 'Chat processes'), hint: T('Запущенный процесс сохраняет доступ к файлам, с которым начал, даже если вы его отозвали. Сервер останавливается, когда закрывается его порт.', 'A running process keeps the file access it started with, even if you revoked it. A server stops when its port closes.'),
+    title: T('Процессы чата', 'Chat processes'), hint: T('Щелчок по процессу показывает его вывод. Запущенный процесс сохраняет доступ к файлам, с которым начал, даже если вы его отозвали. Сервер останавливается, когда закрывается его порт.', 'Click a process to see what it prints. A running process keeps the file access it started with, even if you revoked it. A server stops when its port closes.'),
     children: [
       jobs.length ? null : div(muted, T('Сейчас ничего не запущено.', 'Nothing is running now.')),
       ...jobs.map(j => jsx(Row, {
         title: j.command || JOB_NAMES()[j.kind], note: [`${KINDS()[j.kind]} · ${lasts(j.at)}`, ...(j.ports ?? []).map(portNote)].join(' · '),
+        ...(j.output ? { onOpen: () => setShown(j), openLabel: T('Показать вывод', 'Show the output') } : {}),
         children: jsx(Tip, { label: T('Завершить', 'Stop'), children: jsx(Button, { size: 'xs', variant: 'text', onClick: () => stop(j.id), 'aria-label': `${T('Завершить', 'Stop')}: ${j.command || JOB_NAMES()[j.kind]}`, children: jsx(Codicon, { name: 'close', size: '0.875rem' }) }) })
       }, j.id)),
       div('flex flex-wrap gap-1.5', jobs.length > 1 && small(T('Завершить все', 'Stop all'), () => stop()), commands && small(`${T('История команд', 'Command history')}: ${tally(commands, over)}`, () => setOpen(true))),
       commands && jsx(Window, {
         open, onClose: () => setOpen(false), title: T('Команды этого чата', 'Commands of this chat'),
-        hint: T(`Что агент выполнял в терминале, последние ${limit}. Щелчок по команде копирует её целиком, стрелка раскрывает длинную. Повторы собраны в одну строку. Код execute_code сюда не попадает.`,
-          `What the agent ran in the terminal, the last ${limit}. Click a command to copy all of it; the arrow opens a long one. Repeats are folded into one row. execute_code is not listed.`),
+        style: shown ? { opacity: 0 } : undefined, // windows are translucent: the list would show through the output; it keeps its scroll
+        hint: T(`Что агент выполнял в терминале, последние ${limit}. Щелчок по команде копирует её целиком, стрелка раскрывает длинную, значок рядом показывает вывод, если он ещё хранится. Повторы собраны в одну строку. Код execute_code сюда не попадает.`,
+          `What the agent ran in the terminal, the last ${limit}. Click a command to copy all of it; the arrow opens a long one, the icon beside it shows the output while it is kept. Repeats are folded into one row. execute_code is not listed.`),
         children: div('flex min-w-0 flex-col gap-2',
           commands.length ? null : div(muted, T('Пока ничего.', 'Nothing yet.')),
-          ...commands.map(c => jsx(Command, { command: c, whole }, c.id)),
+          ...commands.map(c => jsx(Command, { command: c, whole, show: () => setShown({ run: c.run, command: c.target, at: c.at }) }, c.id)),
           commands.length > 0 && jsx('div', { children: small(T('Очистить список', 'Clear the list'), () => change({ action: 'clear_commands' }), 'text') }))
-      })
+      }),
+      shown && jsx(Output, { job: shown, running: jobs.some(j => j.run === shown.run), printed, onClose: () => setShown(null) }, `output:${shown.run}`) // above the history
     ]
   })
 }
@@ -838,6 +896,7 @@ function Panel() {
     }
     return null
   }
+  const printed = (run, seen) => call('output', sessionId, { ...where, run, seen }) // what a command printed so far
   const reveal = async path => {
     try {
       await call('reveal', sessionId, { ...where, path })
@@ -883,7 +942,7 @@ function Panel() {
     data.net && data.search && jsx(Search, { state: data.search, net: data.net, searches: data.searches, over: data.over?.searches, limit: data.limit ?? 100, change }),
     data.files && jsx(Files, { data, change, choose, reveal }, `files:${sessionId ?? storedId ?? name}`),
     data.net && jsx(Denials, { denials: data.denials, net: data.net, change }),
-    !draft && jsx(Jobs, { jobs: data.jobs ?? [], commands: data.commands, over: data.over?.commands, limit: data.limit ?? 100, change, whole, reload: () => queryClient.invalidateQueries({ queryKey }) }))
+    !draft && jsx(Jobs, { jobs: data.jobs ?? [], commands: data.commands, over: data.over?.commands, limit: data.limit ?? 100, change, whole, printed, reload: () => queryClient.invalidateQueries({ queryKey }) }))
 }
 
 // --- marks in the chat list: one request for all visible rows ---

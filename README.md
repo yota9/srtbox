@@ -396,9 +396,11 @@ the chat has read web content.
 - **Background processes.** Seatbelt does not let one command signal another, so the plugin checks and stops
   background processes for Hermes, and only those of the chat.
 - **Chat processes.** The bottom of the pane shows what the chat started and what still runs: commands, background
-  processes, Python from `execute_code`, and a server's port with how long it stays open. The cross stops one process
+  processes, Python from `execute_code`, and a server's port with how long it stays open. A click on a process shows what it prints (stdout and stderr
+  together), updated every second; `execute_code` has no such view. The cross stops one process
   with everything it started; *Stop all* and `/sandbox stop` stop them all. They first get SIGTERM, so a server can
-  close its connections and a build its files; what still runs three seconds later gets SIGKILL. *Command history* lists the last terminal commands (`history_limit`) with their result and exit code.
+  close its connections and a build its files; what still runs three seconds later gets SIGKILL. *Command history* lists the last terminal commands (`history_limit`) with their result and exit code, a finished background one
+  included; an icon opens what a command printed while it is kept: a background one's until its log is removed with the chat, others' until Hermes restarts (the last 60).
 - **Files Hermes hands the chat.** Hermes keeps some files for the agent in its own folders, which the sandbox hides:
   a file you drop into a Desktop chat or a long paste (`attachments/`, `composer-pastes/`), the whole text of a long
   page from `web_extract` and of a long subagent report, and what a tool made (a generated image, a browser screenshot,

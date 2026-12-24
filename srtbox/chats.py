@@ -21,6 +21,7 @@ _GUARD_NAME = re.compile(r"(?!.*(?:^|/)\.\.?(?:/|$))[\w.-]+(?:/[\w.-]+)*", re.AS
 SWITCH = ("on", "approve", "off")
 EMPTY = {"terminal": None, "host": None, "search": None, "net_mode": None, "allow": [], "deny": [], "files": [], "off": [], "project": None, "until": {}, "taint": None, "taint_seq": 0, "host_seq": 0, "search_seq": 0, "next_id": 1,
          "mcp": {}, "mcp_seq": 0, "mcp_base": 0, "trusted_sites": [],
+         "sites_off": [],  # "allow:host", "deny:host", "trusted:host": a site on that list of all chats, ignored in this one
          "serve": [], "serve_until": {},  # ports where the chat may run a server; apart from "allow", which only lets it connect
          "search_in": None,  # the network mode "search" was chosen under; None once the mode was changed here since, except for "off"
          "quiet": None,  # True: commands are not asked about after web content; the mark, and what else it does, stays. None: as in the settings
@@ -191,7 +192,7 @@ class Chats:
     # --- a chat's beginning and end ---
     def draft_is_set(self) -> bool:
         data = self.get(DRAFT)
-        return any(data[k] for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "project", "mcp", "trusted_sites",
+        return any(data[k] for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "sites_off", "project", "mcp", "trusted_sites",
                                      "patient", "instructions")) or any(data[k] is not None for k in ("quiet", "quiet_mcp"))
 
     def open_draft(self, key: str) -> None:
@@ -210,7 +211,7 @@ class Chats:
     def reset(self, chat: str) -> None:
         """Back to what all chats have. That the chat has read web content is a fact and not a setting, so it stays."""
         def change(d: dict) -> None:
-            d.update({k: copy.deepcopy(EMPTY[k]) for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "project", "until", "mcp", "trusted_sites", "serve", "serve_until", "patient", "quiet", "quiet_mcp", "search_in")})
+            d.update({k: copy.deepcopy(EMPTY[k]) for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "sites_off", "project", "until", "mcp", "trusted_sites", "serve", "serve_until", "patient", "quiet", "quiet_mcp", "search_in")})
             d["host_seq"] += 1
             d["search_seq"] += 1
             d["mcp_seq"] += 1
@@ -457,8 +458,21 @@ class Chats:
         self.update(chat, change)
 
     def trusted_site(self, chat: str, host: str) -> bool:
+        off = self.sites_off(chat, "trusted")
+        return any(site_matches(host, p) for p in [*(p for p in self.common_trusted() if clean_host(p) not in off), *self.get(chat)["trusted_sites"]] if isinstance(p, str))
+
+    def common_trusted(self) -> list[str]:
         common = self._get_config("trusted_sites", None)
-        return any(site_matches(host, p) for p in [*(common if isinstance(common, list) else []), *self.get(chat)["trusted_sites"]] if isinstance(p, str))
+        return [p for p in common if isinstance(p, str)] if isinstance(common, list) else []
+
+    def sites_off(self, chat: str, kind: str) -> set[str]:
+        """Sites on a list of all chats (allow, deny or trusted) that this chat ignores."""
+        return {s.partition(":")[2] for s in self.get(chat)["sites_off"] if s.startswith(f"{kind}:")}
+
+    def set_site_off(self, chat: str, kind: str, host: str, off: bool) -> None:
+        site = f"{kind}:{host}"
+        if off != (site in self.get(chat)["sites_off"]):
+            self.update(chat, lambda d: d.__setitem__("sites_off", sorted({*d["sites_off"], site} if off else {*d["sites_off"]} - {site})))
 
     def _tools(self, key: str) -> list:
         """The plugin's own list with what the settings add to it. The settings cannot take anything away."""
@@ -575,8 +589,8 @@ class Chats:
             if usable(path):
                 (write if f["mode"] == "rw" else read).append(path)
         mode = data["net_mode"] if data["net_mode"] in NET_MODES else base.net["mode"]
-        net = {"mode": mode, "allow": list(dict.fromkeys([*base.net["allow"], *data["allow"]])),
-               "deny": list(dict.fromkeys([*base.net["deny"], *data["deny"]]))}
+        shared = {k: [h for h in base.net[k] if f"{k}:{h}" not in data["sites_off"]] for k in ("allow", "deny")}
+        net = {"mode": mode, **{k: list(dict.fromkeys([*shared[k], *data[k]])) for k in ("allow", "deny")}}
         return replace(base, read=tuple(dict.fromkeys(read)), write=tuple(dict.fromkeys(write)), net=net, own=frozenset(map(Path, own)),
                        project_ro=data["project"] == "ro", hidden=(*base.hidden, *(p for p in SYSTEM if str(p) in off)),
                        guard=self.guarded_names() if data["taint"] else (), serve=tuple(data["serve"]))

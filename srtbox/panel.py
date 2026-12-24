@@ -148,6 +148,7 @@ class Panel:
             cwd = params.get("cwd")
             out["draft"]["project"] = self._p.project_for(cwd if isinstance(cwd, str) else "")
         # What all chats share, whether or not this one replaces it with a choice of its own.
+        out["sites_off"] = {k: sorted(self._chats.sites_off(chat, k)) for k in ("allow", "deny", "trusted")}
         out["common"] = {"mode": base.net["mode"], "allow": list(base.net["allow"]), "deny": list(base.net["deny"]),
                          "files": [{"path": p, "mode": mode, "usable": usable(Path(p)), "on": p not in off, "own": p in own, "links": self._p.links.of(p)} for p, mode in common.items()],
                          "system": [{"path": str(p), "on": str(p) not in off} for p in SYSTEM], "macos": [str(p) for p in MACOS]}
@@ -161,7 +162,7 @@ class Panel:
         out["visits"] = [{**v, "trusted": self._chats.trusted_site(chat, v["target"])} for v in self._p.visits.of(chat)]
         out["limit"] = self._p.history_limit()
         out["over"] = {k: j.over(chat) for k, j in (("commands", self._p.commands), ("searches", self._p.searches), ("opened", self._p.opened), ("visits", self._p.visits))}
-        out["trusted"] = {"own": list(data["trusted_sites"]), "common": [h for h in (self._p._get_config("trusted_sites", None) or []) if isinstance(h, str)]}
+        out["trusted"] = {"own": list(data["trusted_sites"]), "common": [clean_host(h) for h in self._chats.common_trusted()]}
         out["project_mode"] = "ro" if data["project"] == "ro" else "rw"
         out["serve"] = [{"port": p, "until": data["serve_until"].get(str(p))} for p in data["serve"]]
         out["net"] = {"mode": policy.net["mode"], "own": data["net_mode"] is not None,
@@ -285,7 +286,7 @@ class Panel:
     def _change(self, params: dict, *, session_id: str | None = None, **_: Any) -> dict:
         chat, action = self._chat(params, session_id), params.get("action")
         if (action == "arm") != (chat == DRAFT) and action not in (
-                "reset", "terminal", "host", "mcp", "common_mcp", "safe_mcp", "trusted_site", "clear_visits", "clear_opened", "clear_commands", "clear_searches", "search", "patient", "quiet", "quiet_mcp", "instructions", "net_mode", "net_host", "serve", "attach", "revoke", "promote", "demote", "project_mode", "common_here", "common_folder", "common_site", "common_net_mode"):
+                "reset", "terminal", "host", "mcp", "common_mcp", "safe_mcp", "trusted_site", "site_here", "clear_visits", "clear_opened", "clear_commands", "clear_searches", "search", "patient", "quiet", "quiet_mcp", "instructions", "net_mode", "net_host", "serve", "attach", "revoke", "promote", "demote", "project_mode", "common_here", "common_folder", "common_site", "common_net_mode"):
             raise PolicyError(f"{action!r} does not apply here")
         data = self._chats.get(chat)
         text = lambda key: params[key] if isinstance(params.get(key), str) else ""  # noqa: E731
@@ -321,6 +322,14 @@ class Panel:
                 self._p.set_common_trusted(host, verb)
             else:
                 self._chats.set_trusted_site(chat, verb, host)
+            if verb != "add" or params.get("scope") == "all":  # a new choice for all chats holds here too
+                self._chats.set_site_off(chat, "trusted", host, False)
+        elif action == "site_here":
+            kind, host, on = text("list"), clean_host(text("host")), params.get("on")
+            shared = {**{k: self._p.settings().net[k] for k in ("allow", "deny")}, "trusted": [clean_host(h) for h in self._chats.common_trusted()]}
+            if host not in shared.get(kind, ()) or not isinstance(on, bool):
+                raise PolicyError("no such rule for all chats")
+            self._chats.set_site_off(chat, kind, host, not on)
         elif action == "net_mode":
             self._chats.set_net_mode(chat, text("value"), self._p.settings().net["mode"])
         elif action == "net_host":
@@ -365,6 +374,7 @@ class Panel:
                 if verb is None:
                     raise PolicyError(f"{host} is not on this chat's lists")
                 self._p.set_common_site(host, verb)
+                self._chats.set_site_off(chat, verb, host, False)
                 self._chats.set_net_host(chat, "rm", host)
             else:
                 grant = next((f for f in data["files"] if f["id"] == params.get("id")), None)
@@ -379,6 +389,7 @@ class Panel:
                     raise PolicyError(f"{host} is not on the lists of all chats")
                 self._chats.set_net_host(chat, verb, host)
                 self._p.set_common_site(host, "rm")
+                self._chats.set_site_off(chat, verb, host, False)
             else:
                 path = text("path")
                 if (mode := self._common_folders().get(path)) is None:
@@ -404,6 +415,8 @@ class Panel:
             self._p.denials.forget(chat, "file", text("path"))
         elif action == "common_site":
             self._p.set_common_site(clean_host(text("host")), text("verb"))
+            for kind in ("allow", "deny"):
+                self._chats.set_site_off(chat, kind, clean_host(text("host")), False)
             self._p.denials.forget(chat, "net", clean_host(text("host")))
         elif action == "common_net_mode":
             self._p.set_common_net_mode(text("value"))

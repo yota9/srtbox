@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { Asks } from '../src/asks.mjs'
 import { buildFs, lockFolders } from '../src/fspolicy.mjs'
 import { buildNet, classifyHost, matchesPattern } from '../src/netpolicy.mjs'
+import { parser, tagSuffix } from '../src/refusals.mjs'
 
 test('every spelling of this machine is local', () => {
   for (const h of ['127.0.0.1', '127.1', '2130706433', '0x7f000001', '0177.0.0.1', '0.0.0.0', '0', 'localhost', 'LOCALHOST.', 'a.localhost',
@@ -104,4 +105,14 @@ test('guarded names: closed under every writable folder, nothing that leads out'
 test('home network: only the modes where the agent picks the name close it for names', () => {
   const closed = mode => (buildNet({ mode }).network.deniedResolvedAddresses ?? []).includes('192.168.0.0/16')
   assert.deepEqual(['all', 'blacklist', 'manual', 'whitelist'].map(closed), [true, true, true, false])
+})
+test('every refusal in the system log is reported, however the output is cut', () => {
+  const entry = (what, id) => `2026-12-25 00:04:37.846 E  kernel[0:1e73c16] (Sandbox) Sandbox: cat(38) deny(1) ${what}\nCMD64_${id}_END__x_SBX\n`
+  const text = 'Filtering the log data using "x"\nTimestamp  Ty Process[PID:TID]\n' + entry('file-read-data /a', 'YQ==') + entry('mach-lookup com.apple.analyticsd', 'YQ==') + entry('network-bind local:*:5000', 'Yg==')
+  for (const size of [1, 7, 100, text.length]) {
+    const seen = [], feed = parser((line, id) => seen.push([line, id]))
+    for (let i = 0; i < text.length; i += size) feed(text.slice(i, i + size))
+    assert.deepEqual(seen, [['cat(38) deny(1) file-read-data /a', 'YQ=='], ['cat(38) deny(1) network-bind local:*:5000', 'Yg==']], `pieces of ${size}`)
+  }
+  assert.equal(tagSuffix('(with message "CMD64_cHJvYmU=_END__abc123_SBX")'), '__abc123_SBX'); assert.throws(() => tagSuffix('(deny default)'))
 })

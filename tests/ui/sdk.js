@@ -34,7 +34,7 @@ const S = window.S = { instructions: 'Answer briefly.', patient: false, quiet: f
   files: [{ id: 1, path: '/Users/me/Documents/reference/API docs with a very long folder name/v2', mode: 'ro', usable: true, links: { outside: 2, examples: ['/Users/me/Documents/reference/API docs with a very long folder name/v2/id_ed25519', '/Users/me/Documents/reference/x/notes.txt'], complete: true } }, { id: 2, path: '/Users/me/old', mode: 'rw', usable: false }],
   denials: [{ kind: 'net', target: 'api.weather.example', count: 6, at: now() - 20, reason: '' }, { kind: 'file', target: '/Users/me/Documents/drafts/budget.xlsx', count: 1, at: now() - 400, reason: 'read' }, { kind: 'file', target: '/Users/me/.zshrc', count: 1, at: now() - 4000, reason: 'write' }] }
 window.calls = []
-const OFF = new Set(), STD = ['/Applications', '/opt/homebrew', '/usr/local']
+const OFF = new Set(), SITES_OFF = { allow: [], deny: [], trusted: [] }, STD = ['/Applications', '/opt/homebrew', '/usr/local']
 const COMMON = { mode: 'manual', allow: ['github.com'], deny: ['ads.example.com'], files: [{ path: '/Users/me/.nvm', mode: 'ro', usable: true, links: { outside: 0, examples: [], complete: false } }] }
 const shared = { home: '/Users/me', siblings: ['/Users/me/src/weather-api'] }
 // the rights of a chat not started yet
@@ -57,7 +57,7 @@ export const host = {
     if (m.endsWith('check')) return { closed: p.paths.filter(x => !x.startsWith('/Users/me/src/weather-app')).map(raw => ({ raw, path: raw.replace(/\/$/, ''), secret: false })), home: '/Users/me', project: '/Users/me/src/weather-app', taint: false }
     if (p.draft && p.draft !== draftName) { D = fresh(); draftName = p.draft }
     const S = p.draft ? D : LIVE
-    if (p.action === 'reset') { if (p.draft) D = fresh(); else { OFF.clear(); Object.assign(S, { files: [], net: fresh().net, terminal: fresh().terminal, host: fresh().host, search: fresh().search, quiet: false, quiet_mcp: false, project_mode: 'rw' }) } }
+    if (p.action === 'reset') { if (p.draft) D = fresh(); else { OFF.clear(); for (const k in SITES_OFF) SITES_OFF[k] = []; Object.assign(S, { files: [], net: fresh().net, terminal: fresh().terminal, host: fresh().host, search: fresh().search, quiet: false, quiet_mcp: false, project_mode: 'rw' }) } }
     if (p.draft && m.endsWith('change') && !['arm', 'reset'].includes(p.action)) S.draft.set = true
     if (m.endsWith('badges')) return { badges: { 'local-1': { terminal: S.terminal.value, host: S.host.value, net: S.net.mode, taint: !!S.taint, quiet: S.quiet }, 'local-2': { terminal: 'off', host: 'on', net: 'all', taint: false } } }
     if (m.endsWith('change')) {
@@ -81,6 +81,7 @@ export const host = {
       else if (a === 'promote' && p.id) { const f = S.files.find(f => f.id === p.id); S.files = S.files.filter(x => x !== f); COMMON.files.push({ path: f.path, mode: f.mode, usable: true }) }
       else if (a === 'demote' && p.path) { const f = COMMON.files.find(f => f.path === p.path); COMMON.files = COMMON.files.filter(x => x !== f); OFF.delete(p.path); if (!S.files.some(x => x.path === p.path)) S.files.push({ id: 20, ...f }) }
       else if (a === 'demote') { for (const k of ['allow', 'deny']) if (COMMON[k].includes(p.host)) { COMMON[k] = COMMON[k].filter(x => x !== p.host); S.net[k].push({ host: p.host, own: true }) } }
+      else if (a === 'site_here') { const l = SITES_OFF[p.list].filter(h => h !== p.host); SITES_OFF[p.list] = p.on ? l : [...l, p.host] }
       else if (a === 'common_here') OFF[p.on ? 'delete' : 'add'](p.path)
       else if (a === 'project_mode') S.project_mode = p.mode
       else if (a === 'common_net_mode') COMMON.mode = p.value
@@ -91,9 +92,9 @@ export const host = {
       else if (a === 'stop') { S.jobs = p.id ? S.jobs.filter(j => j.id !== p.id) : []; return { stopped: 2 } }
     }
     const out = structuredClone(p.draft ? D : S)
-    for (const k of ['allow', 'deny']) out.net[k] = [...COMMON[k].map(h => ({ host: h, own: false })), ...out.net[k]]
+    for (const k of ['allow', 'deny']) out.net[k] = [...COMMON[k].filter(h => !SITES_OFF[k].includes(h)).map(h => ({ host: h, own: false })), ...out.net[k]]
     if (out.net.mode === 'off' || (!out.search.own && out.net.mode === 'whitelist')) out.search.value = 'off'
     for (const f of out.files) f.common = COMMON.files.find(c => c.path === f.path)?.mode ?? null
-    return { ...out, ...shared, common: { ...structuredClone(COMMON), files: COMMON.files.map(f => ({ ...f, on: !OFF.has(f.path), own: out.files.some(o => o.path === f.path) })), system: STD.map(path => ({ path, on: !OFF.has(path) })), macos: ['/System', '/Library', '/usr', '/bin', '/sbin', '/etc'] } }
+    return { ...out, ...shared, sites_off: structuredClone(SITES_OFF), common: { ...structuredClone(COMMON), files: COMMON.files.map(f => ({ ...f, on: !OFF.has(f.path), own: out.files.some(o => o.path === f.path) })), system: STD.map(path => ({ path, on: !OFF.has(path) })), macos: ['/System', '/Library', '/usr', '/bin', '/sbin', '/etc'] } }
   }
 }

@@ -177,7 +177,7 @@ class Network(Chat):
         for bad in ({"network_mode": "open"}, {"network_mode": "whitelist", "allow_domains": ["*"]}, {"write_paths": ["~"]}, {"read_paths": ["~/.hermes"]}, {"read_paths": "x"}, {"network_mode": "all", "deny_domains": ["exa mple.com"]}, {"network_mode": "whitelist", "allow_domains": ["127.0.0.1"]}):
             SETTINGS.clear(); SETTINGS.update(**bad); r = self.sh("echo ran"); self.assertNotIn("\nran", "\n" + r["output"], bad); self.assertNotEqual(r["exit_code"], 0, bad)
     def left_of(self, broker, secs=8):
-        """What still runs in the broker's process group, srt's `log stream` included."""
+        """What still runs in the broker's process group, its `log stream` included."""
         end = time.time() + secs
         while (left := subprocess.run(["pgrep", "-l", "-g", str(broker._proc.pid)], capture_output=True, text=True).stdout) and time.time() < end: time.sleep(.2)
         return left

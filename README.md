@@ -259,6 +259,7 @@ Changes apply on top of the settings and only to the current chat. Only the user
 - **Rights inside one another:** the nearest one applies. In a folder open for writing you can open a subfolder for reading
   only, and in that subfolder one file for writing again. Protected names (`.git/hooks`, `.zshrc`) stay closed there too.
 - **Folders and files of all chats** from the settings (*For all chats*). Unticking one turns it off for this chat only.
+  The sites of all chats (allowed, blocked, trusted) have such boxes in their windows too.
 - **Other folders of the same Hermes project** are closed; the pane offers to open them.
 - **A folder attached to a message** works at once if it is inside the project. For a folder outside it, Hermes asks
   when you send the message. Hermes inserts the contents of attached *files* into the message itself, outside the

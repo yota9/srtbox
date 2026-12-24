@@ -154,7 +154,7 @@ class BrokerClient:
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
-                # srt's `log stream` outlives a broker that was killed or crashed, and keeps a part of a core busy. The broker
+                # Its `log stream` outlives a broker that was killed or crashed, and keeps a part of a core busy. The broker
                 # leads a group of its own with nothing else in it: Hermes starts the commands, not the broker.
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)

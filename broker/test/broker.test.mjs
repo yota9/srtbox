@@ -70,6 +70,15 @@ test('manual: allow, deny with a reason, deny list', async () => {
   await sleep(200)
   assert.ok(b.events.some(e => e.event === 'violation' && e.cmd_id === d.cmd_id && e.line.includes('nope-reason')), JSON.stringify(b.events.slice(-5)))
 })
+test('no refusal is lost when many come together, from the first command on', async () => {
+  const c = await Client.start()
+  try {
+    const runs = await Promise.all(Array.from({ length: 40 }, (_, i) => c.run(`cat ${outside}/secret; nc -l 127.0.0.1 ${21000 + i}`)))
+    const missing = () => runs.filter((r, i) => !['outside/secret', `network-bind local:*:${21000 + i}`].every(w => c.events.some(e => e.event === 'violation' && e.cmd_id === r.cmd_id && e.line.endsWith(w))))
+    for (let i = 0; i < 30 && missing().length; i++) await sleep(100)
+    assert.deepEqual(missing().map(r => r.cmd_id), []); assert.equal(c.stderr, '')
+  } finally { await c.stop() }
+})
 test('every connection to a site is reported, in every mode, and nothing refused is', async () => {
   const seen = () => b.events.filter(e => e.event === 'connected').map(e => `${e.host}:${e.port}`)
   // Answered at once: a question left open would be settled by the next mode, and its connection counted there.

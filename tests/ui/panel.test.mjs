@@ -128,6 +128,27 @@ test('network: opening it to all chats warns too', async () => {
   assert.deepEqual(p.calls('net_mode').map(c => c[1].value), ['all'], 'the chat itself is not changed again')
 })
 
+test('sites of all chats: a checkbox turns one off in this chat', async () => {
+  const p = await pane()
+  const box = site => [...p.w.document.querySelectorAll('input[type=checkbox]')].find(i => i.getAttribute('aria-label')?.startsWith(`${site}:`))
+  const here = () => p.calls('site_here').map(c => [c[1].list, c[1].host, c[1].on])
+  await p.click('Списки сайтов: белый 1, чёрный 1')
+  assert.deepEqual([box('github.com').checked, box('ads.example.com').checked], [true, true])
+  box('github.com').click()
+  await p.until('для всех чатов, в этом отключён')
+  assert.equal(box('github.com').checked, false)
+  box('ads.example.com').click()
+  await p.until('Списки сайтов: белый 0, чёрный 0')
+  box('github.com').click()
+  await p.until('Списки сайтов: белый 1, чёрный 0')
+  await p.click('Доверенные: 2')
+  await p.until('Доверенные сайты')
+  assert.equal(box('pypi.org'), undefined, 'a site of this chat only has no box')
+  box('registry.npmjs.org').click()
+  await p.until('Доверенные: 1')
+  assert.deepEqual(here(), [['allow', 'github.com', false], ['deny', 'ads.example.com', false], ['allow', 'github.com', true], ['trusted', 'registry.npmjs.org', false]])
+})
+
 test('safe MCP servers: a list in a window', async () => {
   const p = await pane()
   await p.click('Доверенные: 1 из 2')

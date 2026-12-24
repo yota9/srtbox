@@ -112,6 +112,9 @@ class SandboxCommand:
         for key, label in (("allow", T("разрешены", "allowed")), ("deny", T("запрещены", "blocked"))):
             if policy.net[key]:
                 lines.append(f"  {label}: {', '.join(policy.net[key])}")
+        for kind, label in (("allow", T("разрешены для всех чатов, в этом отключены", "allowed for all chats, off in this one")), ("deny", T("запрещены для всех чатов, в этом отключены", "blocked for all chats, off in this one"))):
+            if off := [h for h in self._base().net[kind] if h in self._chats.sites_off(chat, kind)]:
+                lines.append(f"  {label}: {', '.join(off)}")
         if data["serve"]:
             lines.append(f"{T('Серверы на портах', 'Servers on ports')}: " + ", ".join(
                 f"{p}" + (f" ({T('до', 'until')} {time.strftime('%H:%M', time.localtime(data['serve_until'][str(p)]))})" if str(p) in data["serve_until"] else "")

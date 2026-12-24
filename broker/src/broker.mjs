@@ -6,6 +6,7 @@ import { SandboxManager as srt } from '@anthropic-ai/sandbox-runtime'
 import { Asks, deny } from './asks.mjs'
 import { buildFs, lockFolders } from './fspolicy.mjs'
 import { buildNet, judge } from './netpolicy.mjs'
+import { tagSuffix, watchRefusals } from './refusals.mjs'
 
 export const PROTOCOL = 1
 const MAX_LINE = 4 * 1024 * 1024
@@ -76,7 +77,7 @@ export async function startBroker({ socketPath, idleMs = 30 * 60_000, askTimeout
   }
 
   const config = () => ({ network: net.network, filesystem: buildFs() })
-  await srt.initialize(config(), onAsk, true)
+  await srt.initialize(config(), onAsk, false) // without its log monitor: see refusals.mjs
   if (srt.askCallbackDenyReason !== true) throw new Error('this srt release would read a denial as an allow')
 
   const store = srt.getSandboxViolationStore()
@@ -89,6 +90,12 @@ export async function startBroker({ socketPath, idleMs = 30 * 60_000, askTimeout
       send({ event: 'violation', cmd_id: id && CMD_ID.test(id) ? id : null, line: v.line })
     }
   })
+
+  let unwatch = () => {}
+  try {
+    const probe = await srt.wrapWithSandbox('true', '/bin/bash', { filesystem: buildFs() }, undefined, { commandId: 'probe', commandText: 'true' })
+    unwatch = await watchRefusals(tagSuffix(probe), (line, encodedCommand) => store.addViolation({ line, encodedCommand, timestamp: new Date() }), log)
+  } catch (e) { log(e.message) } // commands are as closed as ever, only not told why
 
   const ops = {
     async wrap({ cmd_id, command, shell = '/bin/bash', fs, local_ports = [], listen_ports = [] }) {
@@ -152,6 +159,7 @@ export async function startBroker({ socketPath, idleMs = 30 * 60_000, askTimeout
       log(`closing: ${why}`)
       clearTimeout(idleTimer)
       asks.denyAll('the sandbox broker is stopping')
+      unwatch()
       send({ event: 'bye', why })
       client?.end(); server.close()
       rmSync(socketPath, { force: true })

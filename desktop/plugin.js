@@ -157,11 +157,14 @@ const Copyable = ({ text, children, className = '' }) => jsx('button', {
   className: `w-full cursor-pointer rounded text-left hover:bg-(--chrome-action-hover) ${className}`, children: children ?? text
 })
 
-function Row({ title, note, warn, children, copyText }) {
-  return div('flex min-w-0 items-center gap-2',
-    div('min-w-0 flex-1', copyText ? jsx(Copyable, { text: copyText, className: 'text-xs break-all', children: title }) : jsx('div', { className: 'text-xs break-all', children: title }) /* whole path: rights are given by it */,
+// on: a rule of all chats, with a checkbox for whether this chat follows it.
+function Row({ title, note, warn, children, copyText, on, onToggle, locked }) {
+  const boxed = on !== undefined
+  return jsxs(boxed ? 'label' : 'div', { className: `flex min-w-0 items-center gap-2${boxed && !locked ? ' cursor-pointer' : ''}`, children: [
+    boxed && jsx('input', { type: 'checkbox', className: 'accent-(--ui-accent)', checked: on, disabled: locked, onChange: () => onToggle(!on), 'aria-label': `${title}: ${T('действует в этом чате', 'applies in this chat')}` }),
+    div('min-w-0 flex-1', copyText ? jsx(Copyable, { text: copyText, className: 'text-xs break-all', children: title }) : jsx('div', { className: `text-xs break-all${on === false ? ' line-through opacity-60' : ''}`, children: title }) /* whole path: rights are given by it */,
       note && jsx('div', { className: warn ? 'text-xs text-(--ui-text-secondary)' : muted, children: note })),
-    children)
+    children] })
 }
 
 // How many rows a history has; the plus: older ones were dropped.
@@ -322,7 +325,7 @@ const SCOPE = () => [{ id: 'chat', label: T('Этот чат', 'This chat') }, {
 const MODE = () => [{ id: 'ro', label: T('Чтение', 'Read') }, { id: 'rw', label: T('Запись', 'Write') }] // writing includes reading
 
 // trusted: the list of sites whose text does not mark the chat; otherwise the allow or deny list.
-function SiteList({ title, hint, verb, own, common, change, trusted = false, placeholder }) {
+function SiteList({ title, hint, verb, own, common, off = [], change, trusted = false, placeholder }) {
   const [text, setText] = useState('')
   const [scope, setScope] = useState('chat')
   const save = trusted
@@ -338,7 +341,11 @@ function SiteList({ title, hint, verb, own, common, change, trusted = false, pla
     div('flex flex-col gap-0.5', jsx('h3', { className: 'text-sm font-medium', children: title }), div(muted, hint)),
     rows.length ? null : div(muted, T('Список пуст.', 'The list is empty.')),
     ...rows.map(([site, where, until]) => jsx(Row, {
-      title: site, note: where === 'all' ? T('для всех чатов', 'for all chats') : until ? `${T('этот чат', 'this chat')}, ${till(until)}` : T('только этот чат', 'this chat only'),
+      title: site, ...(where === 'all' && { // the same site on the chat's own list holds either way
+        on: own.some(s => s.host === site) || !off.includes(site), locked: own.some(s => s.host === site),
+        onToggle: on => change({ action: 'site_here', list: trusted ? 'trusted' : verb, host: site, on })
+      }),
+      note: where === 'all' ? (off.includes(site) && !own.some(s => s.host === site) ? T('для всех чатов, в этом отключён', 'for all chats, off in this one') : T('для всех чатов', 'for all chats')) : until ? `${T('этот чат', 'this chat')}, ${till(until)}` : T('только этот чат', 'this chat only'),
       children: div('flex gap-1', where === 'chat' ? small(T('Всем чатам', 'All chats'), () => move(site, 'all'), 'text', T(`Перенести ${site} во все чаты`, `Move ${site} to all chats`)) : small(T('Только этому', 'This one only'), () => move(site, 'chat'), 'text', T(`Оставить ${site} только этому чату`, `Keep ${site} for this chat only`)), small(T('Убрать', 'Remove'), () => save(where, { verb: 'rm', host: site }), 'text', `${T('Убрать', 'Remove')} ${site}`))
     }, `${where}:${site}`)),
     jsxs('form', { className: 'flex flex-wrap items-center gap-1.5', onSubmit: add, children: [
@@ -385,7 +392,7 @@ function Window({ open, onClose, title, hint, children }) {
   ] }) })
 }
 
-function Network({ net, serve, common, trusted, visits, over, change }) {
+function Network({ net, serve, common, trusted, off = {}, visits, over, change }) {
   const [open, setOpen] = useState(false)
   const [trust, setTrust] = useState(false)
   const [seen, setSeen] = useState(false)
@@ -420,7 +427,7 @@ function Network({ net, serve, common, trusted, visits, over, change }) {
         onConfirm: () => change({ action: wide.action, value: wide.id })
       }),
       div('flex flex-wrap gap-1.5', small(T(`Списки сайтов: белый ${net.allow.length}, чёрный ${net.deny.length}`, `Site lists: allowed ${net.allow.length}, blocked ${net.deny.length}`), () => setOpen(true)),
-        trusted && small(`${T('Доверенные', 'Trusted')}: ${trusted.own.length + trusted.common.length}`, () => setTrust(true)),
+        trusted && small(`${T('Доверенные', 'Trusted')}: ${new Set([...trusted.own, ...trusted.common.filter(h => !off.trusted?.includes(h))]).size}`, () => setTrust(true)),
         visits && small(`${T('Посещённые', 'Visited')}: ${tally(visits, over)}`, () => setSeen(true))),
       visits && jsx(Window, {
         open: seen, onClose: () => setSeen(false), title: T('Сайты, к которым обращался этот чат', 'Sites this chat reached'),
@@ -432,17 +439,17 @@ function Network({ net, serve, common, trusted, visits, over, change }) {
         open: trust, onClose: () => setTrust(false), title: T('Сайты, которым вы доверяете', 'Sites you trust'),
         hint: T('Если команда скачала что-то с такого сайта, чат не помечается «читал веб», и терминал не начинает спрашивать. Добавляйте только сайты без чужого текста: хранилища пакетов вроде pypi.org, files.pythonhosted.org, registry.npmjs.org. Доступа к сайту это не открывает: для этого белый список.',
           'A download by a command from such a site does not mark the chat as having read the web, so the terminal does not start asking. Add only sites without text written by others: package registries such as pypi.org, files.pythonhosted.org, registry.npmjs.org. This does not open the site: the allow list does that.'),
-        children: jsx(SiteList, { title: T('Доверенные сайты', 'Trusted sites'), hint: T('Сайт или все его поддомены: *.example.com.', 'A site, or all its subdomains: *.example.com.'), verb: 'add', trusted: true, own: trusted.own.map(host => ({ host })), common: trusted.common, change, placeholder: T('pypi.org или *.pythonhosted.org', 'pypi.org or *.pythonhosted.org') })
+        children: jsx(SiteList, { title: T('Доверенные сайты', 'Trusted sites'), hint: T('Сайт или все его поддомены: *.example.com.', 'A site, or all its subdomains: *.example.com.'), verb: 'add', trusted: true, own: trusted.own.map(host => ({ host })), common: trusted.common, off: off.trusted, change, placeholder: T('pypi.org или *.pythonhosted.org', 'pypi.org or *.pythonhosted.org') })
       }),
       jsxs(Window, {
         open, onClose: () => setOpen(false), title: T('Списки сайтов', 'Site lists'),
         hint: net.mode === 'off' ? T('Сеть этого чата выключена, поэтому сейчас списки не действуют.', 'The network of this chat is off, so the lists do not apply now.')
           : net.mode === 'all' ? T('В режиме «Все сайты» чёрный список не действует, а белый нужен только для портов и домашних устройств.', 'In “All sites” mode the block list does not apply, and the allow list matters only for ports and home devices.')
-          : T(`Режим сети этого чата: «${mode}». Запрет важнее разрешения.`, `Network mode of this chat: “${mode}”. Blocking wins over allowing.`),
+          : T(`Режим сети этого чата: «${mode}». Запрет важнее разрешения. Снимите галочку, чтобы общее правило не действовало в этом чате.`, `Network mode of this chat: “${mode}”. Blocking wins over allowing. Untick a rule for all chats to ignore it in this chat.`),
         children: [
-          jsx(SiteList, { title: T('Белый список', 'Allow list'), hint: T('Разрешённые сайты, порты этого компьютера (localhost:8080) и устройства домашней сети. Через порт команда получает всё, что умеет программа на нём.', 'Allowed sites, ports of this computer (localhost:8080) and home network devices. Through a port a command gets whatever the program behind it can do.'), verb: 'allow', own: own('allow'), common: common.allow, change }, 'allow'),
+          jsx(SiteList, { title: T('Белый список', 'Allow list'), hint: T('Разрешённые сайты, порты этого компьютера (localhost:8080) и устройства домашней сети. Через порт команда получает всё, что умеет программа на нём.', 'Allowed sites, ports of this computer (localhost:8080) and home network devices. Through a port a command gets whatever the program behind it can do.'), verb: 'allow', own: own('allow'), common: common.allow, off: off.allow, change }, 'allow'),
           jsx(ServePorts, { ports: serve, change }, 'serve'),
-          jsx(SiteList, { title: T('Чёрный список', 'Block list'), hint: T('Запрещённые сайты. Работает во всех режимах, кроме «Все сайты».', 'Blocked sites. Applies in every mode except “All sites”.'), verb: 'deny', own: own('deny'), common: common.deny, change }, 'deny')
+          jsx(SiteList, { title: T('Чёрный список', 'Block list'), hint: T('Запрещённые сайты. Работает во всех режимах, кроме «Все сайты».', 'Blocked sites. Applies in every mode except “All sites”.'), verb: 'deny', own: own('deny'), common: common.deny, off: off.deny, change }, 'deny')
         ]
       })
     ]
@@ -872,7 +879,7 @@ function Panel() {
       confirmOn: { title: T('Разрешить работу вне песочницы?', 'Allow work outside the sandbox?'), text: T('Модель сможет запускать код с вашими правами и читать любые ваши файлы, не спрашивая. Так будет, пока вы не вернёте переключатель.', 'The model will be able to run code with your rights and read any of your files without asking, until you move the switch back.') }
     }),
     data.mcp?.length > 0 && jsx(McpServers, { servers: data.mcp, taint: data.taint, quiet: data.quiet_mcp, change }),
-    data.net && jsx(Network, { net: data.net, serve: data.serve ?? [], common: data.common, trusted: data.trusted, visits: data.visits, over: data.over?.visits, change }),
+    data.net && jsx(Network, { net: data.net, serve: data.serve ?? [], common: data.common, trusted: data.trusted, off: data.sites_off, visits: data.visits, over: data.over?.visits, change }),
     data.net && data.search && jsx(Search, { state: data.search, net: data.net, searches: data.searches, over: data.over?.searches, limit: data.limit ?? 100, change }),
     data.files && jsx(Files, { data, change, choose, reveal }, `files:${sessionId ?? storedId ?? name}`),
     data.net && jsx(Denials, { denials: data.denials, net: data.net, change }),

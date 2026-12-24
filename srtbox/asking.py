@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import audit
-from .policy import HIDDEN, PolicyError, _inside, check_path, check_writable, real
+from .policy import HIDDEN, PolicyError, _inside, check_path, check_writable, clean_host, real
 from .ports import listeners, local_port
 
 logger = logging.getLogger(__name__)
@@ -91,6 +91,7 @@ class Asker:
     def _open_site(self, chat: str, site: str, choice: str) -> None:
         if choice == "all":
             self._p.set_common_site(site, "allow")
+            self._p.chats.set_site_off(chat, "allow", clean_host(site), False)
         else:
             self._p.chats.set_net_host(chat, "allow", site, until=time.time() + TEMPORARY if choice == "temp" else None)
         self._p.denials.forget(chat, "net", site)

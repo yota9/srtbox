@@ -84,7 +84,7 @@ Working and in daily use on Hermes 1.0.7, macOS. The manifest asks for Hermes 1.
 |---|---|
 | Terminal, background processes, `execute_code`, file tools in srt | Works |
 | Rights pane, chat marks, question dialogs in Hermes Desktop | Works |
-| Chat instructions, *Show in Finder*, files made by commands | New: covered by tests, little use so far |
+| Chat instructions, *Show in Finder*, files made by commands | Works |
 | `/sandbox` command (Desktop, TUI, CLI, messengers) | Works |
 | Chats in Telegram and other messengers | Work, but a question about a new site, port or folder is refused at once: its dialog exists only in Hermes Desktop. Open access with `/sandbox` in that chat, or in the Rights pane |
 | `/bg` and `/btw` tasks | Start with strict rights: Hermes does not tell plugins which chat started them |
@@ -178,7 +178,10 @@ marks for chats with unusual rights. If the side panel is collapsed, the *Rights
 *Chat instructions* under *This chat* opens a window for text added to every message you send in that chat
 ("answer briefly", "write the code in TypeScript"), up to 8,000 characters; the button has a ✓ while there is some.
 Hermes adds it to your message, not to the system prompt, so the model's cache is kept. Subagents do not get it, and
-*Reset settings* keeps it: it is words, not rights. It works whether or not the sandbox is on.
+*Reset settings* keeps it: it is words, not rights. Messages already sent keep the text they went with, so after a
+change the model is told that the new text replaces the old, and after a removal, once, that the old no longer applies.
+It goes in a `<chat_instructions>` block, so the model does not take it for what you ask in the messages themselves; where
+the two differ, the message wins. It works whether or not the sandbox is on.
 
 Right-click a folder or an opened file to show it in Finder, copy its path or, for a folder, change its mode.
 

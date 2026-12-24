@@ -271,21 +271,32 @@ def make_no_project_hook(chats: Chats, active: Callable[[], bool], provider: Any
     return pre_llm_call
 
 
+# The text has a name and a tag of its own: "the user's instructions" could also mean what they ask for in their messages.
+_PINNED = ("[The user's Chat Instructions. Follow them in every answer. They replace all earlier <chat_instructions>. "
+           "If the user's message asks otherwise, follow the message.]")
+_UNPINNED = "[The user removed the Chat Instructions. Ignore all earlier <chat_instructions>.]"
+
+
 def make_instructions_hook(chats: Chats):
     """pre_llm_call, every turn: what the user wrote for this chat in the pane. Hermes adds it to the user's message, not to the
-    system prompt, so the model's cache stays. Not for subagents: they have a task of their own. Whether the sandbox is on
+    system prompt, so the model's cache stays. It also keeps it there: earlier messages carry the text they were sent with, so
+    new text says that it replaces the old, and the first message after a removal says that nothing of it holds. Not for subagents: they have a task of their own. Whether the sandbox is on
     does not matter here."""
     def pre_llm_call(session_id: str = "", parent_session_id: str = "", **_: Any):
         if parent_session_id or not session_id:
             return None
         try:
-            text = chats.get(chats.resolve(session_id)).get("instructions")
+            chat = chats.resolve(session_id)
+            text = chats.get(chat).get("instructions")
+            gone = not text and chats.instructions_removed(chat)
         except Exception:
             logger.warning("srtbox: the chat's instructions were not read", exc_info=True)
             return None
+        if gone:
+            return {"context": _UNPINNED}
         if not isinstance(text, str) or not text.strip():
             return None
-        return {"context": f"[Instructions the user set for this chat; follow them in every answer]\n{text.strip()}"}
+        return {"context": f"{_PINNED}\n<chat_instructions>\n{text.strip()}\n</chat_instructions>"}
     return pre_llm_call
 
 

@@ -1049,12 +1049,16 @@ class BeginningAndEnd(PanelRpc):
         hook = next(h for h in mgr._hooks["pre_llm_call"] if h.__qualname__.startswith("make_instructions_hook"))
         self.assertIsNone(hook(session_id=self.sid))
         self.assertEqual(self.rpc("change", action="instructions", value="  Answer briefly.  ")["instructions"], "Answer briefly.")
-        got = hook(session_id=self.sid, is_first_turn=False)["context"]; self.assertTrue(got.endswith("\nAnswer briefly."), got)
+        got = hook(session_id=self.sid, is_first_turn=False)["context"]; self.assertTrue(got.endswith("\n<chat_instructions>\nAnswer briefly.\n</chat_instructions>"), got)
         self.assertIsNone(hook(session_id="local-sub", parent_session_id=self.sid), "not for subagents")
         self.assertIsNone(hook(session_id="local-other-" + self.sid), "another chat has its own")
         self.refuse(action="instructions", value="x" * 8001)
         self.rpc("change", action="reset"); self.assertEqual(self.rpc("get")["instructions"], "Answer briefly.", "they are words, not rights: a reset keeps them")
-        self.rpc("change", action="instructions", value=""); self.assertIsNone(hook(session_id=self.sid))
+        self.assertIn("replace all earlier <chat_instructions>", got); self.assertIn("follow the message", got)
+        self.rpc("change", action="instructions", value=""); self.rpc("change", action="instructions", value=""); self.assertIsNone(hook(session_id="local-sub", parent_session_id=self.sid))
+        self.assertIn("Ignore all earlier <chat_instructions>", hook(session_id=self.sid)["context"]); self.assertIsNone(hook(session_id=self.sid), "told once")
+        self.rpc("change", action="instructions", value="A"); self.rpc("change", action="instructions", value=""); self.rpc("change", action="instructions", value="B"); self.assertTrue(hook(session_id=self.sid)["context"].endswith("\nB\n</chat_instructions>"))
+        self.rpc("change", action="instructions", value=""); hook(session_id=self.sid); self.assertIsNone(hook(session_id=self.sid))
     def test_reset_takes_back_the_wait(self):
         self.box("wait on"); self.assertTrue(self.rpc("get")["patient"]); self.assertFalse(self.rpc("change", action="reset")["patient"])
     def test_reset_of_a_started_chat(self):
@@ -1065,6 +1069,13 @@ class BeginningAndEnd(PanelRpc):
     def test_instructions_for_a_chat_not_started_yet(self):
         self.draft(action="instructions", value="Write in English."); self.draft(action="arm"); self.opened(self.sid)
         self.assertEqual(self.rpc("get")["instructions"], "Write in English.")
+    def test_instructions_saved_and_removed_between_messages(self):
+        hook = next(h for h in mgr._hooks["pre_llm_call"] if h.__qualname__.startswith("make_instructions_hook")); self.assertIsNone(hook(session_id=self.sid), "none ever: nothing is added")
+        self.rpc("change", action="instructions", value="A"); self.rpc("change", action="instructions", value="")  # never sent; the plugin does not track that, and says once that they are gone
+        self.assertIn("Ignore all earlier", hook(session_id=self.sid)["context"]); self.assertIsNone(hook(session_id=self.sid))
+    def test_instructions_removed_before_the_chat_started(self):
+        self.draft(action="instructions", value="Write in English."); self.draft(action="instructions", value=""); self.draft(action="net_mode", value="off"); self.draft(action="arm"); self.opened(self.sid)
+        self.assertIsNone(next(h for h in mgr._hooks["pre_llm_call"] if h.__qualname__.startswith("make_instructions_hook"))(session_id=self.sid))
     def test_draft_refuses_what_needs_a_chat(self):
         for a in ("trust", "stop", "clear_denials", "open_site"):
             with self.assertRaises(Exception): self.draft(action=a, host="github.com")

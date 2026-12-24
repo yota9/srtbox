@@ -28,7 +28,8 @@ EMPTY = {"terminal": None, "host": None, "search": None, "net_mode": None, "allo
          "quiet_mcp": None,  # the same for calls to MCP servers
          "quiet_own": True,  # saved by a version where False means unticked here; before 0.45 it also meant never touched
          "patient": False,  # its questions wait for an answer as long as it takes, instead of closing as a refusal
-         "instructions": ""}  # the user's words for the model, added to every message of the chat
+         "instructions": "",  # the user's words for the model, added to every message of the chat
+         "instructions_gone": False}  # removed, and the model has not been told: past messages still carry them
 # What the user picked in the panel before the chat exists. Not a session id Hermes can issue.
 DRAFT = "draft:new"
 INSTRUCTIONS_LIMIT = 8000  # characters: they ride every message
@@ -323,8 +324,19 @@ class Chats:
             raise PolicyError(f"the instructions are {len(text)} characters long; at most {INSTRUCTIONS_LIMIT}")
 
         def change(d: dict) -> None:
+            d["instructions_gone"] = not text and chat != DRAFT and bool(d["instructions"] or d["instructions_gone"])
             d["instructions"] = text
         self.update(chat, change)
+
+    def instructions_removed(self, chat: str) -> bool:
+        """Whether the model is still to be told that the instructions are gone; true once."""
+        if not self.get(chat)["instructions_gone"]:
+            return False
+
+        def change(d: dict) -> None:
+            d["instructions_gone"] = False
+        self.update(chat, change)
+        return True
 
     def quiet(self, chat: str, what: str = "quiet") -> bool:
         """Whether the questions after web content are off: about commands, or with "quiet_mcp" about MCP servers."""

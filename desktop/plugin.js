@@ -263,8 +263,8 @@ function Instructions({ saved, change }) {
       saved ? `${T('Инструкции чата', 'Chat instructions')}: ${saved}` : T('Инструкции, которые добавляются к каждому сообщению этого чата', 'Instructions added to every message of this chat')),
     jsx(Window, {
       open, onClose: () => setOpen(false), title: T('Инструкции чата', 'Chat instructions'),
-      hint: T('Добавляются к каждому вашему сообщению в этом чате: например, «отвечай кратко» или «пиши код на TypeScript». Субагенты их не получают, «Сбросить настройки» их не трогает.',
-        'Added to every message you send in this chat: for example "answer briefly" or "write the code in TypeScript". Subagents do not get them, and Reset settings keeps them.'),
+      hint: T('Добавляются к каждому вашему сообщению в этом чате: например, «отвечай кратко» или «пиши код на TypeScript». Субагенты их не получают, «Сбросить настройки» их не трогает. Если изменить или убрать их, модель узнает об этом со следующим сообщением.',
+        'Added to every message you send in this chat: for example "answer briefly" or "write the code in TypeScript". Subagents do not get them, and Reset settings keeps them. If you change or remove them, the model is told with your next message.'),
       children: div('flex min-w-0 flex-col gap-2',
         jsx(Textarea, { value: text, rows: 6, maxLength: INSTRUCTIONS_LIMIT, className: 'text-sm', placeholder: T('Нет инструкций', 'No instructions'),
           onChange: e => setText(e.target.value), 'aria-label': T('Инструкции чата', 'Chat instructions') }),

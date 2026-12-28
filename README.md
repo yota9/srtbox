@@ -103,7 +103,7 @@ The plugin depends on the exact shape of a few Hermes internals. After you updat
 ### With Hermes
 
 ```bash
-hermes plugins install <repository URL> --enable --force
+hermes plugins install yota9/srtbox --enable --force
 ```
 
 When Hermes asks whether to install the Node dependencies, answer yes. The only dependency is srt itself

@@ -1,5 +1,5 @@
-"""Files Hermes hands a chat from its own folders, which the sandbox hides: what the user attached in Desktop (a dropped file,
-a long paste), the full text of a long subagent report, what a tool made for the chat (a generated image, a screenshot, speech).
+"""Files Hermes hands a chat from its own folders, which the sandbox hides: what the user attached (a dropped file,
+a long paste, an image), the full text of a long subagent report, what a tool made for the chat (a generated image, a screenshot, speech).
 Hermes expects the agent to read them there. The chat gets copies of exactly those files in its own folder (ChatStore.pages_of),
 and only of files it was given: an attachment named in the user's own message, a file written during the chat's own tool call.
 Pages of web_extract are copied in web.py the same way. A skill the chat loaded gets its folder opened for reading instead:
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from pathlib import Path
@@ -110,14 +111,58 @@ def _attached(message: str) -> list[tuple[str, Path]]:
     return list(dict.fromkeys(found))
 
 
+def _sent(message: str) -> list[Path]:
+    """The images, recordings and documents that came with the message itself. Hermes keeps them by content, as
+    native-inputs/<sha256>/<name>, and writes that path into the message (`@image:…`, `[Image attached at: …]`)."""
+    try:
+        from gateway.session_ingress_media import native_inputs_root
+        root = Path(native_inputs_root())
+    except Exception:  # another release of Hermes
+        return []
+    found = []
+    for spelled in dict.fromkeys((str(root), str(real(root)))):
+        for m in re.finditer(re.escape(spelled) + r"/([0-9a-f]{64})/", message):
+            folder = real(root) / m[1]
+            # A name may hold spaces and brackets, so its end is not looked for in the text: the folder knows the name.
+            names = [f for f in (folder.iterdir() if folder.is_dir() and not folder.is_symlink() else ()) if message.startswith(f.name, m.end())]
+            if names:
+                found.append(max(names, key=lambda f: len(f.name)))
+    return [p for p in dict.fromkeys(found) if p.is_file() and not p.is_symlink()]
+
+
+def _keep_sent(provider: Any, chat: str, path: Path) -> tuple[Path, Path | None]:
+    """(the name the model knows, the chat's copy). Hermes mostly shows the model a second, short name of the file, sometimes
+    the full one: the copy is found by both."""
+    copy, short = provider.keep(chat, path), None
+    try:
+        from gateway.session_ingress_media import short_media_path
+        short = short_media_path(path)
+        if copy is not None and short is not None:
+            second = provider.store.copy_place(chat, Path(short))
+            second.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            second.unlink(missing_ok=True)
+            os.link(copy, second)
+            copy = second
+    except Exception:
+        logger.debug("srtbox: no copy under the short name of %s", path, exc_info=True)
+    return Path(short or path), copy
+
+
 def make_attach_hook(chats: Chats, active: Callable[[], bool], provider: Any):
     """pre_llm_call: copy what the user attached to this message, and tell the agent where the copies are."""
     def pre_llm_call(session_id: str = "", user_message: Any = "", parent_session_id: str = "", **_: Any):
         # A subagent's task is written by the model, which may have read a page: only the user's own message counts.
-        if parent_session_id or not session_id or not isinstance(user_message, str) or "@file:" not in user_message or not active():
+        if parent_session_id or not session_id or not active():
+            return None
+        if isinstance(user_message, list):  # with the image itself: its text parts
+            user_message = "\n".join(p["text"] for p in user_message if isinstance(p, dict) and isinstance(p.get("text"), str))
+        if not isinstance(user_message, str) or ("@file:" not in user_message and "native-inputs" not in user_message):
             return None
         try:
             chat, lines = chats.resolve(session_id), []
+            for path in _sent(typed(user_message)):
+                name, copy = _keep_sent(provider, chat, path)
+                lines.append(f"{name} → {copy}" if copy else f"{name}: too large to copy, ask the user to put it in a folder of the chat")
             for raw, path in _attached(typed(user_message)):  # not references inside an attached file
                 copy = provider.keep(chat, path)
                 lines.append(f"{raw} → {copy}" if copy else f"{raw}: too large to copy, ask the user to put it in a folder of the chat")

@@ -624,6 +624,19 @@ class Questions(Case):
         out = self.sh(f"cat '{drop}'"); self.assertIn(str(copy), out); self.assertEqual(self.seen, [], "not a question for the user"); self.assertIn("ATTACHED", self.sh(f"cat '{copy}'"))
         other = S.make_agent(M, "local-other" + self.sid); self.assertNotIn("ATTACHED", str(S.run(M, other, ("read_file", {"path": str(copy)}))[0]))
         provider.on_session_delete(session_id=self.sid); self.assertFalse(copy.exists())
+    def test_images_are_copied_for_the_chat(self):
+        from gateway.session_ingress_media import capture_native_media, short_media_path
+        drop = S.HH / f"IMAGE one (2) {time.time_ns()}.png"; drop.write_bytes(b"\x89PNG\r\n\x1a\n" + str(time.time_ns()).encode()); self.addCleanup(drop.unlink)
+        full = Path(capture_native_media([str(drop)])[0]["path"]); short = short_media_path(full); self.assertIsNotNone(short); self.assertIn("native-inputs", str(full))
+        for text in (f"fix it\n@image:`{full}`", f"[Image attached at: {full}]", [{"type": "text", "text": f"look\n[Image attached at: {full}]"}, {"type": "image_url", "image_url": {"url": "data:"}}]):
+            provider.store.forget_pages(self.sid); said = self.attach(text); self.assertEqual(len(said), 1, text); self.assertIn(f"{short} → ", said[0])
+            copy = said[0].rpartition(" → ")[2]; self.assertEqual(Path(copy).read_bytes(), drop.read_bytes())
+        self.assertIn("PNG", self.sh(f"head -c 8 '{copy}'"))
+        for name in (short, full): out = self.sh(f"cat '{name}'"); self.assertIn("this chat has a copy", out, name); self.assertIn(str(provider.store.pages_of(self.sid)), out)
+        self.assertEqual(self.seen, [], "not a question for the user")
+        self.assertEqual(self.attach(f"@image:{full}", parent_session_id="local-parent"), [], "a subagent's task is the model's text")
+        self.assertEqual(self.attach(f"[IMPORTANT: Background process p completed normally (exit code 0).\nOutput:\n@image:{full}]"), [], "a message Hermes wrote")
+        self.assertEqual(self.attach(f"@image:{full.parent.parent}/{'0' * 64}/x.png"), []); self.assertEqual(self.attach(f"@image:{full.parent}/other.png"), []); self.assertEqual(self.attach(f"{short}"), [], "only what came with a message")
     def test_only_the_users_own_attachments(self):
         drop = Path(os.environ["HERMES_HOME"]) / "attachments" / f"x_{time.time_ns()}.txt"; drop.parent.mkdir(exist_ok=True); drop.write_text("X")
         self.assertEqual(self.attach(f"@file:{drop}", parent_session_id="local-parent"), [], "a subagent's task is the model's text")

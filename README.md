@@ -405,7 +405,8 @@ the chat has read web content.
   close its connections and a build its files; what still runs three seconds later gets SIGKILL. *Command history* lists the last terminal commands (`history_limit`) with their result and exit code, a finished background one
   included; an icon opens what a command printed while it is kept: a background one's until its log is removed with the chat, others' until Hermes restarts (the last 60).
 - **Files Hermes hands the chat.** Hermes keeps some files for the agent in its own folders, which the sandbox hides:
-  a file you drop into a Desktop chat or a long paste (`attachments/`, `composer-pastes/`), the whole text of a long
+  a file you drop into a Desktop chat or a long paste (`attachments/`, `composer-pastes/`), an image, recording or
+  document that came with a message (`cache/documents/native-inputs/`), the whole text of a long
   page from `web_extract` and of a long subagent report, and what a tool made (a generated image, a browser screenshot,
   speech). The plugin copies exactly those files to `~/.hermes/plugin-data/srtbox/pages/<chat>/` and tells the agent
   where the copies are; a file tool that names the original reads the copy. Only that chat can read them. Only files

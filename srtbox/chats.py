@@ -28,6 +28,7 @@ EMPTY = {"terminal": None, "host": None, "search": None, "net_mode": None, "allo
          "quiet_mcp": None,  # the same for calls to MCP servers
          "quiet_own": True,  # saved by a version where False means unticked here; before 0.45 it also meant never touched
          "patient": False,  # its questions wait for an answer as long as it takes, instead of closing as a refusal
+         "mcp_list": None,  # the MCP servers in the list the model sees: hidden.py
          "instructions": "",  # the user's words for the model, added to every message of the chat
          "instructions_gone": False}  # removed, and the model has not been told: past messages still carry them
 # What the user picked in the panel before the chat exists. Not a session id Hermes can issue.

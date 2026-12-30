@@ -98,7 +98,19 @@ class Servers:
         toolset = getattr(registry.get_entry(tool), "toolset", None) or ""
         if not toolset.startswith("mcp-"):
             return []
-        return [self._either(toolset[4:], self._project(session_id), _configured())]
+        return [self.named(toolset[4:], session_id)]
+
+    def tools(self) -> dict[str, list[str]]:
+        """The tools of every connected server, by server."""
+        from tools.registry import registry
+        found: dict[str, list[str]] = {}
+        for entry in registry.get_all_entries():
+            if (entry.toolset or "").startswith("mcp-"):
+                found.setdefault(entry.toolset[4:], []).append(entry.name)
+        return {name: sorted(found[name]) for name in sorted(found)}
+
+    def named(self, name: str, session_id: str) -> Server:
+        return self._either(name, self._project(session_id), _configured())
 
     def all(self, session_id: str) -> list[tuple[Server, bool]]:
         """Every server a chat can meet, and whether it is connected now."""

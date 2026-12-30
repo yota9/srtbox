@@ -6,6 +6,7 @@ def register(ctx) -> None:
     from .srtbox.catalog import tool_lists
     from .srtbox.command import SandboxCommand
     from .srtbox.guard import fail_closed, make_card_marks, make_file_gate, make_hook, make_mcp_marks
+    from .srtbox.hidden import Hidden
     from .srtbox.mcp import Servers
     from .srtbox.panel import Panel
     from .srtbox.web import make_preview_gate, make_web_gate
@@ -43,6 +44,11 @@ def register(ctx) -> None:
     ctx.register_hook("pre_llm_call", make_notes_hook(provider.chats, provider.active, provider))
     ctx.register_hook("pre_llm_call", make_refs_hook(provider.chats, provider.active, provider))
     ctx.register_hook("pre_llm_call", make_instructions_hook(provider.chats))
+    hidden = Hidden(provider.chats, provider.active, servers)
+    ctx.register_hook("pre_llm_call", hidden.pre_llm_call)
+    ctx.register_hook("post_compaction", hidden.post_compaction)
+    ctx.register_middleware("llm_request", hidden.llm_request)
+    ctx.register_middleware("tool_execution", hidden.search_gate)
     ctx.register_hook("on_session_open", provider.chats.adopt)
     ctx.register_hook("on_session_delete", provider.on_session_delete)
     panel = Panel(provider, servers)

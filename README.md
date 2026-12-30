@@ -332,8 +332,8 @@ that every tool of the installed Hermes is in some list.
 others: the plugin asks, and marks the chat. If it is harmless, add it to `known_tools`.
 
 **MCP servers.** One server serves all chats, so a chat's folders and network do not apply to it. A chat only decides
-whether the agent may call it: *On*, *Ask* or *Off*. *Off* blocks the calls, but the server keeps running and the
-model still sees its tools; to stop it entirely, use Hermes' own MCP settings. The choice is tied to the server's
+whether the agent may call it: *On*, *Ask* or *Off*. *Off* blocks the calls and hides the
+server from the model (see below), but the server keeps running; to stop it entirely, use Hermes' own MCP settings. The choice is tied to the server's
 address or command: if they change, it goes back to *Ask*. *Make it the mode for all chats* saves the choice for
 every chat without its own.
 
@@ -342,6 +342,11 @@ every chat without its own.
 - After web content a server that is *On* asks too, a trusted one included: trust says that it brings in no text of
   strangers, not that it cannot send or change anything. *Do not ask about MCP after the web* (`/sandbox quiet mcp on`)
   stops these questions in one chat, the setting `quiet_after_web` in all.
+- A server that is *Off* when the chat gets its first message is not shown to the model: it takes no context, and tool search
+  does not find it. The list the model sees then stays the same, so that switching does not drop the model's cache: a server
+  turned off later stays listed with its calls refused, one turned on later is announced in your next message and joins
+  the list when Hermes compresses the history. The plugin cuts the server out of Hermes' request, for which Hermes has no
+  switch: if an update changes how it writes the list, the server may show up again, but its calls stay closed.
 - An answer "for the whole session" covers that server in that chat.
 - Subagents have the rights of their chat. Background tasks (`/bg`, `/btw`, cron, kanban cards, API rooms) may call only trusted servers
   that are *On* for all chats, and only until they read web content.

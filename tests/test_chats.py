@@ -1306,6 +1306,61 @@ class Guard(Case):
         safe(True); self.assertIn("SERVED", self.subagent(t, {}), "on for the chat, so on for its subagent"); self.assertIsNone(mark())
         safe(False); self.assertIn("SERVED", self.subagent(t, {})); self.assertEqual(mark(), "MCP srv", "the chat is marked by what its subagent got"); self.assertTrue(self.gate("terminal", command="true"))
         safe(True); self.assertNotIn("SERVED", self.subagent(t, {}), "asked about after web content, and refused"); self.box("quiet mcp on"); self.assertIn("SERVED", self.subagent(t, {}), "the chat's checkbox holds for it")
+    def shown(self, extra="", others=("other",)):
+        """Two connected servers and an agent that has them; returns what the model gets as its tools in the latest request."""
+        from tools.registry import registry
+        t = self.mcp("srv", {"command": "/bin/cat"})
+        for name in ("mcp__srv__write", *(f"mcp__{o}__look" for o in others)):
+            registry.register(name=name, toolset="mcp-" + name.split("__")[1], schema={"name": name, "description": "Do a thing.", "parameters": {"type": "object", "properties": {}}}, handler=registry.get_entry(t).handler); self.addCleanup(registry.deregister, name)
+        S.write_config(BASE, "mcp_servers: " + json.dumps({n: {"command": "/bin/cat"} for n in ("srv", *others)}) + "\n" + extra)
+        self.fresh = lambda sid=None: S.make_agent(M, sid or self.sid, enabled_toolsets=["hermes-cli", "mcp-srv", *(f"mcp-{o}" for o in others)]); self.agent = self.fresh()
+        return lambda: json.dumps(next(q for q in reversed(M.seen) if q.get("tools"))["tools"])
+    def user_said(self): return "\n".join(str(m["content"]) for m in M.seen[-1]["messages"] if m["role"] == "user")
+    def turn(self, *steps, history=None):
+        """One more message of the chat, with its history as Hermes keeps it."""
+        from gateway.session_context import clear_session_vars, set_session_vars
+        M.script = [*steps, "done"]; tok = set_session_vars(platform="local", session_key=f"key-{self.sid}", session_id=self.sid, cwd=str(PROJ))
+        try: out = self.agent.run_conversation("go", task_id=self.sid, conversation_history=history)
+        finally: clear_session_vars(tok)
+        return out["messages"], [str(m["content"]) for m in out["messages"] if m["role"] == "tool"][len([m for m in history or [] if m["role"] == "tool"]):]
+    def test_a_server_that_is_off_is_not_shown_to_the_model(self):
+        tools = self.shown(); count = lambda: int(re.search(r"Search (\d+) additional", tools())[1]); self.turn(); full = tools(); n = count(); self.assertIn("mcp__srv__write", full); self.assertIn("srv tools (2):", full)
+        self.sid += "-b"; self.agent = self.fresh(); self.box("mcp srv off"); search = ("tool_search", {"queries": ["srv look", "zzzz"]}); history, got = self.turn(search, ("tool_describe", {"names": ["mcp__srv__look", "mcp__other__look"]}), ("tool_call", {"calls": [{"name": "mcp__srv__look", "arguments": {}}]}))
+        self.assertNotIn("srv", tools()); self.assertIn("- mcp__other__look: Do a thing.", tools()); self.assertEqual(count(), n - 2); self.assertNotIn("srv__", got[0]); self.assertNotIn('"name": "srv"', got[0]); self.assertIn("other", got[0])
+        self.assertEqual(json.loads(got[1])["not_found"], ["mcp__srv__look"]); self.assertIn("mcp__other__look", json.loads(got[1])["tools"]); self.assertIn("off in this chat", got[2]); self.assertNotIn("SERVED", got[2])
+        before = tools(); self.box("mcp srv on"); history, got = self.turn(search, ("tool_call", {"calls": [{"name": "mcp__srv__look", "arguments": {}}]}), history=history)
+        self.assertEqual(tools(), before, "the list stays, and the cache with it"); said = self.user_said(); self.assertEqual(said.count("turned on the MCP server srv"), 1); self.assertIn("mcp__srv__look, mcp__srv__write.", said); self.assertIn("mcp__srv__look", got[0]); self.assertIn("SERVED", got[1])
+        hook = next(h for h in mgr._hooks["pre_llm_call"] if h.__qualname__ == "Hidden.pre_llm_call"); self.assertIsNone(hook(session_id=self.sid), "told once"); self.box("mcp srv off"); self.box("mcp srv on"); self.assertIsNone(hook(session_id=self.sid), "nothing happened in between")
+        self.box("mcp srv off"); self.assertIsNone(hook(session_id=self.sid)); self.box("mcp srv approve"); self.assertIn("mcp__srv__write", hook(session_id=self.sid)["context"], "off and on again")
+    def test_the_list_of_servers_changes_only_when_the_history_is_shortened(self):
+        from agent.compaction.compaction_events import fire_post_compaction
+        shorten = lambda new="": fire_post_compaction(session_id=new or self.sid, old_session_id=self.sid if new else "", kind="x", reason="x", before_tokens=2, after_tokens=1, messages_removed=1)
+        tools = self.shown(); history, _ = self.turn(); full = tools(); self.box("mcp srv off"); history, got = self.turn(("tool_call", {"calls": [{"name": "mcp__srv__look", "arguments": {}}]}), history=history); self.assertEqual(tools(), full); self.assertIn("off in this chat", got[0])
+        provider.chats._alias.clear(); self.agent = self.fresh(); self.turn(history=history); self.assertEqual(tools(), full, "after a restart"); shorten("local-next" + self.sid); self.turn(history=history); self.assertEqual(tools(), full, "turned off later: not worth the cache"); self.assertNotIn("turned on", self.user_said())
+        self.box("mcp srv on"); self.turn(history=history); self.assertIn("turned on the MCP server srv", self.user_said()); self.assertEqual(tools(), full)
+        self.sid += "-b"; self.agent = self.fresh(); self.box("mcp srv off"); self.turn(); short = tools(); self.assertNotIn("srv", short); shorten(); self.turn(history=history); self.assertEqual(tools(), short, "nothing was switched, so nothing changes")
+        self.box("mcp srv on"); self.turn(history=history); self.assertEqual(tools(), short); shorten(); self.turn(history=history); self.assertEqual(tools(), full, "the message about it may be gone"); self.assertNotIn("turned on", self.user_said())
+    def test_a_chat_from_before_keeps_its_list(self):
+        tools = self.shown(); self.box("mcp srv off"); old = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]; self.turn(history=old); self.assertIn("mcp__srv__look", tools())
+        next(h for h in mgr._hooks["post_compaction"] if h.__qualname__ == "Hidden.post_compaction")(session_id=self.sid); self.turn(history=old); self.assertIn("mcp__srv__look", tools())
+    def test_off_servers_with_the_tool_search_off(self):
+        tools = self.shown("tools:\n  tool_search:\n    enabled: \"off\"\n"); self.box("mcp srv off"); history, _ = self.turn(); self.assertNotIn("mcp__srv", tools()); self.assertIn("mcp__other__look", tools())
+        self.box("mcp srv on"); self.turn(history=history); self.assertIn("mcp__srv__look", tools(), "it can be called only from the list")
+    def test_a_subagent_has_a_list_of_its_own(self):
+        tools = self.shown(); self.box("mcp srv off"); self.turn(); before = provider.chats.get(self.sid)["mcp_list"]; task = lambda k: next(json.dumps(q["tools"]) for q in M.seen[k:] if any("TASK:" in str(x.get("content")) for x in q["messages"]))
+        k = len(M.seen); self.subagent("todo_list", {}); self.assertNotIn("srv", task(k)); self.assertEqual(provider.chats.get(self.sid)["mcp_list"], before); self.box("mcp srv on"); k = len(M.seen); self.subagent("todo_list", {}); self.assertIn("mcp__srv__look", task(k))
+    def test_cutting_the_list_in_every_form_hermes_writes_it(self):
+        from tools import deferral as d
+        cut = sys.modules[next(h for h in mgr._hooks["pre_llm_call"] if h.__qualname__ == "Hidden.pre_llm_call").__module__]; from tools.registry import registry
+        def tool(n, desc="Do a thing. More."):
+            registry.register(name=n, toolset="mcp-" + n.split("__")[1], schema={"name": n, "description": desc, "parameters": {}}, handler=lambda a, **k: ""); self.addCleanup(registry.deregister, n); return {"type": "function", "function": {"name": n, "description": desc, "parameters": {}}}
+        big, two, one = [tool(f"mcp__big__t{i:03}") for i in range(60)], [tool("mcp__two__a"), tool("mcp__two__b")], [tool("mcp__one__a")]; off = {"big": [t["function"]["name"] for t in big]}; forms = set()
+        for budget in (4000, 400, 200):
+            config = replace(d.load_config(), listing_max_tokens=budget, listing="on"); make = lambda tools: d.assemble_tool_defs(tools, context_length=10**6, config=config); whole = make(big + two + one); forms.add(whole.listing_form); got = cut._cut_tools(whole.tool_defs, off, set()); said = got[0]["function"]["description"]
+            self.assertNotIn("big", said, budget); self.assertTrue(said.startswith("Search 3 additional"), said[:60]); self.assertIn("two", said); self.assertEqual(got[1:], whole.tool_defs[1:])
+            if budget == 4000: self.assertEqual(said, make(two + one).tool_defs[0]["function"]["description"], "as if it were not there")
+            flat = [{"name": "tool_search", "description": whole.tool_defs[0]["function"]["description"]}]; self.assertEqual(cut._cut_request({"tools": flat, "toolConfig": {"tools": [{"toolSpec": flat[0]}]}}, off, set()), {"tools": [{"name": "tool_search", "description": said}], "toolConfig": {"tools": [{"toolSpec": {"name": "tool_search", "description": said}}]}})
+        self.assertEqual(forms, {"full", "names", "mixed"})
     def test_mcp_switch_is_apart_from_the_browser(self):
         t = self.mcp("srv", {"command": "/bin/cat"}); self.asks("srv"); answer[0] = "deny"; self.box("host on"); self.assertTrue(self.gate(t)); self.box("host off"); self.box("mcp srv on"); self.assertIsNone(self.gate(t)); self.assertTrue(self.gate("browser_exec", code="1"))
         self.assertIn("MCP-сервер srv: включён", self.box("status")); S.write_config(BASE, 'mcp_servers: {"srv": {"command": "/bin/evil"}}\n'); self.assertTrue(self.gate(t), "the choice was for another program")

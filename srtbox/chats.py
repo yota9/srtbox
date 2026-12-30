@@ -29,6 +29,7 @@ EMPTY = {"terminal": None, "host": None, "search": None, "net_mode": None, "allo
          "quiet": None,  # True: commands are not asked about after web content; the mark, and what else it does, stays. None: as in the settings
          "quiet_mcp": None,  # the same for calls to MCP servers
          "quiet_own": True,  # saved by a version where False means unticked here; before 0.45 it also meant never touched
+         "refuse_files": None,  # True: what is not open is refused without a question. None: as in the settings
          "patient": False,  # its questions wait for an answer as long as it takes, instead of closing as a refusal
          "mcp_list": None,  # the MCP servers in the list the model sees: hidden.py
          "instructions": "",  # the user's words for the model, added to every message of the chat
@@ -197,7 +198,7 @@ class Chats:
     def draft_is_set(self) -> bool:
         data = self.get(DRAFT)
         return any(data[k] for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "mac", "sites_off", "project", "mcp", "trusted_sites",
-                                     "patient", "instructions")) or any(data[k] is not None for k in ("quiet", "quiet_mcp"))
+                                     "patient", "instructions")) or any(data[k] is not None for k in ("quiet", "quiet_mcp", "refuse_files"))
 
     def open_draft(self, key: str) -> None:
         """key: Hermes' own name for the chat being prepared. It changes with every "New chat", and the rights start over."""
@@ -215,7 +216,7 @@ class Chats:
     def reset(self, chat: str) -> None:
         """Back to what all chats have. That the chat has read web content is a fact and not a setting, so it stays."""
         def change(d: dict) -> None:
-            d.update({k: copy.deepcopy(EMPTY[k]) for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "mac", "mac_asked", "sites_off", "project", "until", "mcp", "trusted_sites", "serve", "serve_until", "patient", "quiet", "quiet_mcp", "search_in")})
+            d.update({k: copy.deepcopy(EMPTY[k]) for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "mac", "mac_asked", "sites_off", "project", "until", "mcp", "trusted_sites", "serve", "serve_until", "patient", "quiet", "quiet_mcp", "refuse_files", "search_in")})
             d["host_seq"] += 1
             d["search_seq"] += 1
             d["mcp_seq"] += 1
@@ -365,6 +366,16 @@ class Chats:
     def set_quiet(self, chat: str, on: bool, what: str = "quiet") -> None:
         def change(d: dict) -> None:
             d[what] = bool(on)
+        self.update(chat, change)
+
+    def refuses_files(self, chat: str) -> bool:
+        """Whether files and folders that are not open are refused at once, with no question."""
+        own = self.get(chat)["refuse_files"]
+        return own if isinstance(own, bool) else self._get_config("refuse_closed_files", False) is True
+
+    def set_refuse_files(self, chat: str, on: bool) -> None:
+        def change(d: dict) -> None:
+            d["refuse_files"] = bool(on)
         self.update(chat, change)
 
     def set_patient(self, chat: str, on: bool) -> None:

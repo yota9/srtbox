@@ -73,6 +73,18 @@ const turns = async (p, title, to) => {
   assert.equal(shown(p, title), to)
 }
 
+test('closed files refused without asking: a checkbox', async () => {
+  const p = await pane(), label = 'Отказывать в доступе к закрытым файлам без вопроса'
+  const box = () => [...p.w.document.querySelectorAll('label')].find(l => l.textContent === label).querySelector('input')
+  assert.equal(box().checked, false)
+  for (const want of [true, false]) {
+    box().click()
+    for (let i = 0; i < 60 && box().checked !== want; i++) await new Promise(r => setTimeout(r, 50))
+    assert.equal(box().checked, want)
+  }
+  assert.deepEqual(p.calls('refuse_files').map(c => c[1].value), [true, false])
+})
+
 test('commands after web content: a checkbox that warns before it is set', async () => {
   const p = await pane()
   assert.equal(shown(p, 'Терминал'), 'Спрашивать')

@@ -298,7 +298,7 @@ def make_file_gate(chats: Chats, active: Callable[[], bool], provider: Any):
         provider.denials.add(chat, "file", str(path), "write" if mode == "rw" else "read")
         return json.dumps({"error": f"[srtbox] {path} is not open to this chat{' for writing' if mode == 'rw' else ''}. Do not look for a way around; "
                                     f"only the user can open it: /sandbox attach {path if path.is_dir() else path.parent} {mode}."
-                                    + (provider.write_hint(chat, path) if mode == "rw" else "")}, ensure_ascii=False)
+                                    + provider.asker.files_note(chat) + (provider.write_hint(chat, path) if mode == "rw" else "")}, ensure_ascii=False)
     return file_gate
 
 

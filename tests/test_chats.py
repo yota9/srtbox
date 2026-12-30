@@ -586,6 +586,17 @@ class Questions(Case):
         self.reply = lambda q: {"choice": "chat", "path": str(EXTRA), "mode": "rw"}; self.run_(("write_file", {"path": f"{EXTRA}/new.txt", "content": "made"})); self.assertEqual(self.seen[-1]["mode"], "rw"); self.assertEqual((EXTRA / "new.txt").read_text().strip(), "made"); (EXTRA / "new.txt").unlink()
     def test_folder_refused(self):
         self.sh("true"); r = self.run_(("read_file", {"path": f"{EXTRA}/e.txt"}), ("read_file", {"path": f"{EXTRA}/e.txt"})); self.assertEqual(len(self.seen), 1); self.assertTrue(all("not open to this chat" in x and "EXTRA-DATA" not in x for x in r))
+    def test_closed_files_refused_without_a_question(self):
+        rpc = lambda name="get", sid=self.sid, **k: mgr._plugin_rpc_methods[f"plugin.srtbox.policy.{name}"](k, session_id=sid); chats = provider.chats; self.addCleanup(lambda: S.write_config(BASE))
+        read, cat = ("read_file", {"path": f"{EXTRA}/e.txt"}), f"cat '{EXTRA}/e.txt'"; self.sh("true"); self.reply = {"choice": "chat", "path": str(EXTRA), "mode": "ro"}
+        self.assertFalse(rpc()["refuse_files"]); self.assertTrue(rpc("change", action="refuse_files", value=True)["refuse_files"]); self.assertIn("refuse", self.box("help"))
+        for r in (self.run_(read)[0], self.sh(cat)): self.assertIn("turned off questions about files", r); self.assertNotIn("EXTRA-DATA", r)
+        self.assertEqual((self.seen, self.own()["files"]), ([], [])); self.assertIn(f"{EXTRA}/e.txt", [d["target"] for d in rpc()["denials"]], "the pane lists it"); self.assertIn("отказ без вопроса", self.box("status"))
+        self.box(f"attach '{EXTRA}' ro"); self.assertIn("EXTRA-DATA", self.sh(cat), "the user's own word still opens"); r = self.run_(("write_file", {"path": f"{EXTRA}/w", "content": "x"}))[0]; self.assertIn("turned off questions", r); self.assertEqual((self.seen, (EXTRA / "w").exists()), ([], False), "writing where reading is open is closed too")
+        self.assertFalse(rpc("change", action="reset")["refuse_files"]); self.assertIn("run it again", self.sh(cat)); self.assertEqual(len(self.seen), 1)
+        S.write_config({**BASE, "refuse_closed_files": True}); self.assertTrue(rpc()["refuse_files"]); self.assertIn("с вопросом", self.box("refuse off")); self.assertFalse(rpc()["refuse_files"], "the chat's own choice wins"); self.assertTrue(rpc(sid="local-other-refuse")["refuse_files"]); self.assertIn("Нужно", self.box("refuse maybe"))
+        for wrong in ("yes", 1, None): S.write_config({**BASE, "refuse_closed_files": wrong}); self.assertFalse(chats.refuses_files("local-other-refuse"))
+        chats.open_draft("refuse"); self.assertFalse(chats.draft_is_set()); chats.set_refuse_files("draft:new", True); self.assertTrue(chats.draft_is_set()); chats.clear_draft()
     def test_everyone_undoes_this_chats_own_refusals(self):
         c = f"echo x > '{EXTRA}/w'"; self.box(f"attach '{EXTRA}' ro"); provider.set_common_folder(str(EXTRA), "ro"); provider.chats.set_off(self.sid, str(EXTRA), True); self.reply = {"choice": "all", "path": str(EXTRA), "mode": "rw"}
         self.assertIn("run it again", self.sh(c)); self.sh(c); self.assertTrue((EXTRA / "w").exists()); (EXTRA / "w").unlink()

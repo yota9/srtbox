@@ -26,6 +26,7 @@ HELP_RU = """Команды /sandbox:
   serve <порт> | serve rm <порт> — разрешить или запретить сервер чата на порту (только для этого компьютера)
   attach <путь> ro|rw — открыть папку или файл
   revoke <номер> — отозвать доступ к файлам
+  refuse on|off — отказывать в доступе к закрытым файлам и папкам без вопроса
   trust — снять пометку «читал веб»
   quiet on|off — не спрашивать о командах терминала после чтения веба; пометка остаётся
   quiet mcp on|off — то же для MCP-серверов
@@ -43,6 +44,7 @@ HELP_EN = """/sandbox commands:
   serve <port> | serve rm <port> — let the chat run a server on a port, or stop letting it (this computer only)
   attach <path> ro|rw — open a folder or file
   revoke <number> — take file access back
+  refuse on|off — refuse closed files and folders without asking
   trust — remove the "read the web" mark
   quiet on|off — do not ask about terminal commands after web content; the mark stays
   quiet mcp on|off — the same for MCP servers
@@ -127,6 +129,8 @@ class SandboxCommand:
             lines.append(f"{T('Папка проекта', 'Project folder')} ({_rw(data['project'] != 'ro')}): {env.workspace or T('нет, своя папка ', 'none, a folder of its own ') + str(env.start_dir)}")
         else:
             lines.append(f"{T('Папка проекта', 'Project folder')} ({_rw(data['project'] != 'ro')}): {T('определится при первой команде', 'known at the first command')}")
+        if self._chats.refuses_files(chat):
+            lines.append(self._refuse_line(chat))
         own = {f["path"] for f in data["files"]}
         lines += [f"  {p} — {_rw(p in policy.write)} ({T('для всех чатов', 'for all chats')})" for p in (*policy.read, *policy.write) if str(p) not in own]
         lines += [f"  {p} — {T('общее правило, в этом чате отключено', 'a rule for all chats, off in this one')}" for p in data["off"] if p not in own]
@@ -189,6 +193,18 @@ class SandboxCommand:
             return self._quiet_mcp_line(chat)
         self._chats.set_quiet(chat, value == "on")
         return self._quiet_line(chat)
+
+    def _refuse_line(self, chat: str) -> str:
+        if self._chats.refuses_files(chat):
+            return T("Закрытые файлы и папки: отказ без вопроса", "Closed files and folders: refused without asking")
+        return T("Закрытые файлы и папки: с вопросом", "Closed files and folders: asked about")
+
+    def do_refuse(self, chat: str, rest: list[str]) -> str:
+        value = rest[0].lower() if len(rest) == 1 else ""
+        if value not in ("on", "off"):
+            return f"{T('Нужно', 'Usage')}: /sandbox refuse on|off"
+        self._chats.set_refuse_files(chat, value == "on")
+        return self._refuse_line(chat)
 
     def _quiet_mcp_line(self, chat: str) -> str:
         if self._chats.quiet(chat, "quiet_mcp"):

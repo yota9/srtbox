@@ -580,8 +580,11 @@ function Files({ data, change, choose, reveal }) {
   const toggle = path => on => change({ action: 'common_here', path, on })
   const own = path => small(T('Только этому чату', 'This chat only'), () => change({ action: 'demote', path }), 'text', T(`Оставить ${path} только этому чату`, `Keep ${path} for this chat only`))
   return jsxs(Section, {
-    title: T('Папки и файлы', 'Folders and files'), hint: T('Из ваших файлов командам видно только то, что открыто здесь и всем чатам. Если агенту понадобится что-то ещё, Hermes спросит. Файл, приложенный к сообщению, открывается сам, только для чтения.', 'Of your files, commands see only what is open here and to all chats. If the agent needs anything else, Hermes asks. A file attached to a message opens by itself, for reading only.'),
+    title: T('Папки и файлы', 'Folders and files'), hint: T('Из ваших файлов командам видно только то, что открыто здесь и всем чатам. Если агенту понадобится что-то ещё, Hermes спросит или, с галочкой, сразу откажет. Файл, приложенный к сообщению, открывается сам, только для чтения.', 'Of your files, commands see only what is open here and to all chats. If the agent needs anything else, Hermes asks or, with the checkbox, refuses at once. A file attached to a message opens by itself, for reading only.'),
     children: [
+      jsxs('label', { className: 'flex items-start gap-2 text-sm cursor-pointer', title: T('Доступ ко всему, что не открыто, закрывается сразу, без окна. Это относится и к записи туда, где открыто только чтение. Отказы видны в «Недавних отказах», открыть можно оттуда или здесь.', 'Anything not open is refused at once, with no window. So is writing where only reading is open. Refusals are listed under “Recent refusals”; open what you need there or here.'), children: [
+        jsx('input', { type: 'checkbox', className: 'mt-0.5 accent-(--ui-accent)', checked: Boolean(data.refuse_files), onChange: () => change({ action: 'refuse_files', value: !data.refuse_files }) }),
+        T('Отказывать в доступе к закрытым файлам без вопроса', 'Refuse closed files without asking')] }),
       without
         ? jsx(Folder, { path: T('Без папки проекта', 'No project folder') })
         : jsx(Folder, { path: current ? short(current) : T('Папка проекта', 'Project folder'), note: T('Папка проекта', 'Project folder'), links: data.project?.links, mode: data.project_mode, onMode: next => change({ action: 'project_mode', mode: next }), real: current, reveal }),

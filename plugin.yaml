@@ -1,10 +1,10 @@
 name: srtbox
-version: 0.49.0
+version: 0.50.0
 manifest_version: 2
 api_version: 1
 kind: backend
 description: >-
-  Version 0.49.0. Runs every terminal, execute_code and file-tool command of a Hermes chat inside Anthropic's sandbox-runtime
+  Version 0.50.0. Runs every terminal, execute_code and file-tool command of a Hermes chat inside Anthropic's sandbox-runtime
   on macOS. The home directory is hidden, only granted folders are visible, and a new site stays closed until you allow it.
 author: yota9
 license: MIT
@@ -80,6 +80,11 @@ config_schema:
     default: false
     label: "Do not ask after web content"
     description: "On (true) — the boxes “Do not ask about commands after the web” and “Do not ask about MCP after the web” are ticked in every chat where you did not set them yourself. Hidden instructions from a page could then run commands and call MCP servers without a question. The mark, the closed files and the questions about jobs, skills and memory stay. Background tasks keep asking."
+  refuse_closed_files:
+    type: bool
+    default: false
+    label: "Refuse closed files without asking"
+    description: "On (true) — the box “Refuse closed files without asking” is ticked in every chat where you did not set it yourself: a file or folder that is not open is refused at once. You can still open it in the pane."
   mac_programs:
     type: str
     choices: ["on", "approve", "off"]

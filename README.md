@@ -247,6 +247,7 @@ Changes apply on top of the settings and only to the current chat. Only the user
 | `serve <port>`, `serve rm <port>` | A server of the chat on a port of this computer |
 | `attach <path> ro\|rw`, `revoke <number>` | File access |
 | `trust` | Remove the "read the web" mark |
+| `refuse on\|off` | Refuse files and folders that are not open without asking |
 | `quiet on\|off` | Do not ask about terminal commands after web content; the mark stays |
 | `quiet mcp on\|off` | The same for MCP servers |
 | `wait on\|off` | Questions wait for an answer as long as it takes, or close after `ask_seconds` |
@@ -263,6 +264,10 @@ Changes apply on top of the settings and only to the current chat. Only the user
   only, and in that subfolder one file for writing again. Protected names (`.git/hooks`, `.zshrc`) stay closed there too.
 - **Folders and files of all chats** from the settings (*For all chats*). Unticking one turns it off for this chat only.
   The sites of all chats (allowed, blocked, trusted) have such boxes in their windows too.
+- **No questions about files.** *Refuse closed files without asking* closes the chat to anything that is not open: the command
+  or tool is refused at once, and so is writing where only reading is open. The agent is told why. What you open
+  yourself, in the pane or by attaching a file, still opens, and *Recent refusals* lists what was wanted. The setting
+  `refuse_closed_files` ticks the box in all chats where you did not set it yourself.
 - **Other folders of the same Hermes project** are closed; the pane offers to open them.
 - **A folder attached to a message** works at once if it is inside the project. For a folder outside it, Hermes asks
   when you send the message. Hermes inserts the contents of attached *files* into the message itself, outside the
@@ -320,6 +325,7 @@ next command.
 | `mac_programs`, `mac_usb`, `mac_notifications`, `mac_keychain` | `approve` | What commands may learn about this Mac: `on`, `approve` (ask once in a chat), `off`. See [below](#information-about-this-mac) |
 | `language` | `auto` | Language of the pane, dialogs and `/sandbox`: `auto` (follows Hermes), `en`, `ru` |
 | `quiet_after_web` | `false` | `true` ticks *Do not ask about commands after the web* and *Do not ask about MCP after the web* in every chat where you did not set them yourself. This weakens the protection: hidden instructions from a page could then run commands and call MCP servers without a question. Background tasks and automated chats keep asking |
+| `refuse_closed_files` | `false` | `true` ticks *Refuse closed files without asking* in every chat where you did not set it yourself |
 | `ask_seconds` | `60` | How long a sandbox question waits for an answer before it closes as a refusal, 10 to 590 seconds |
 | `history_limit` | `100` | How many commands, web searches, visited sites and opened files the pane keeps for a chat, each list on its own, 10 to 500. `100+` on a button means there were more. After raising it, older rows come back when Hermes restarts |
 | `node_path` | empty | Node 22.12+; empty means find it automatically |

@@ -559,6 +559,8 @@ class SrtboxEnvironment(BaseEnvironment):
             tail = ("The sandbox keeps these closed for every chat" if all("protected by the sandbox" in n for n in notes)
                     else "Only the user can change this, with /sandbox")
             text = f"{shown}\n[srtbox] {tail}. Do not try to work around it."
+            if any(n.endswith("not granted to this chat") for n in notes):
+                text += self._provider.asker.files_note(self._chat)
         if temp and not opened:
             text = "\n".join([*(f"[srtbox] blocked {n}" for n in list(dict.fromkeys(temp))[:3]), *([text] if text else [])])
         if text:

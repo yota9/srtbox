@@ -205,6 +205,11 @@ class Asker:
                 out.append({"path": str(found), "folder": found.is_dir()})
         return out
 
+    def files_note(self, chat: str) -> str:
+        """For the agent, after a refusal: why nobody was asked."""
+        return (" The user has turned off questions about files in this chat: anything not open is refused at once. If the task needs it, "
+                "say which path and why, and let the user open it.") if self._p.chats.refuses_files(chat) else ""
+
     def files(self, chat: str, sessions: list[str], path: Path, mode: str) -> dict | None:
         """The grant the user gave, or None."""
         key = (chat, str(path), mode)
@@ -215,7 +220,7 @@ class Asker:
                 if (policy.writable if mode == "rw" else policy.visible)(path, env.workspace, env.scratch):
                     return {"path": str(path), "mode": mode}  # opened while this call waited its turn
             options = self._candidates(path, mode)
-            if not chat or not options or self._refused_lately(key):
+            if not chat or not options or self._p.chats.refuses_files(chat) or self._refused_lately(key):
                 return None
             answer = self._ask(sessions, {"kind": "files", "target": str(path), "options": options, "mode": mode,
                                           "secret": looks_secret(path), **self._about(chat)})

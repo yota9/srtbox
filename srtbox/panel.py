@@ -154,6 +154,7 @@ class Panel:
                          "system": [*({"path": str(p), "on": str(p) not in off} for p in SYSTEM), *({"path": str(p), "on": p in (*policy.read, *policy.write)} for p in LOGS)], "macos": [str(p) for p in MACOS]}
         out["search"] = {"value": self._chats.search(chat, policy.net["mode"]), "own": self._chats.own_search(chat, policy.net["mode"]) is not None}
         out["quiet"], out["quiet_mcp"] = self._chats.quiet(chat), self._chats.quiet(chat, "quiet_mcp")
+        out["refuse_files"] = self._chats.refuses_files(chat)
         out["patient"], out["ask_seconds"] = bool(data.get("patient")), self._p.ask_seconds()
         out["instructions"] = data.get("instructions") or ""
         out["commands"] = [self._command_row(chat, c, {j.get("run") for j in out["jobs"]}) for c in self._p.commands.of(chat)]
@@ -307,7 +308,7 @@ class Panel:
     def _change(self, params: dict, *, session_id: str | None = None, **_: Any) -> dict:
         chat, action = self._chat(params, session_id), params.get("action")
         if (action == "arm") != (chat == DRAFT) and action not in (
-                "reset", "terminal", "host", "mcp", "common_mcp", "safe_mcp", "trusted_site", "site_here", "clear_visits", "clear_opened", "clear_commands", "clear_searches", "search", "patient", "quiet", "quiet_mcp", "instructions", "net_mode", "net_host", "serve", "attach", "revoke", "promote", "demote", "project_mode", "common_here", "common_folder", "common_site", "common_net_mode"):
+                "reset", "terminal", "host", "mcp", "common_mcp", "safe_mcp", "trusted_site", "site_here", "clear_visits", "clear_opened", "clear_commands", "clear_searches", "search", "patient", "quiet", "quiet_mcp", "refuse_files", "instructions", "net_mode", "net_host", "serve", "attach", "revoke", "promote", "demote", "project_mode", "common_here", "common_folder", "common_site", "common_net_mode"):
             raise PolicyError(f"{action!r} does not apply here")
         data = self._chats.get(chat)
         text = lambda key: params[key] if isinstance(params.get(key), str) else ""  # noqa: E731
@@ -315,6 +316,8 @@ class Panel:
             self._chats.set_switch(chat, action, text("value"))
         elif action in ("quiet", "quiet_mcp"):
             self._chats.set_quiet(chat, params.get("value") is True, action)
+        elif action == "refuse_files":
+            self._chats.set_refuse_files(chat, params.get("value") is True)
         elif action == "patient":
             self._chats.set_patient(chat, params.get("value") is True)
         elif action == "instructions":

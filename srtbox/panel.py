@@ -15,7 +15,7 @@ from typing import Any, Callable
 from . import audit, lang, live, picker
 from .asking import TEMPORARY, looks_secret
 from .chats import DRAFT, Chats, usable
-from .policy import MACOS, SYSTEM, PolicyError, check_host, clean_host, linked, real
+from .policy import LOGS, MACOS, SYSTEM, PolicyError, check_host, clean_host, linked, real
 
 logger = logging.getLogger(__name__)
 _KEEP = 30
@@ -151,7 +151,7 @@ class Panel:
         out["sites_off"] = {k: sorted(self._chats.sites_off(chat, k)) for k in ("allow", "deny", "trusted")}
         out["common"] = {"mode": base.net["mode"], "allow": list(base.net["allow"]), "deny": list(base.net["deny"]),
                          "files": [{"path": p, "mode": mode, "usable": usable(Path(p)), "on": p not in off, "own": p in own, "links": self._p.links.of(p)} for p, mode in common.items()],
-                         "system": [{"path": str(p), "on": str(p) not in off} for p in SYSTEM], "macos": [str(p) for p in MACOS]}
+                         "system": [*({"path": str(p), "on": str(p) not in off} for p in SYSTEM), *({"path": str(p), "on": p in (*policy.read, *policy.write)} for p in LOGS)], "macos": [str(p) for p in MACOS]}
         out["search"] = {"value": self._chats.search(chat, policy.net["mode"]), "own": self._chats.own_search(chat, policy.net["mode"]) is not None}
         out["quiet"], out["quiet_mcp"] = self._chats.quiet(chat), self._chats.quiet(chat, "quiet_mcp")
         out["patient"], out["ask_seconds"] = bool(data.get("patient")), self._p.ask_seconds()
@@ -425,9 +425,16 @@ class Panel:
             self._chats.set_project_mode(chat, text("mode"))
         elif action == "common_here":
             path, on = text("path"), params.get("on")
-            if path not in (*self._common_folders(), *map(str, SYSTEM)) or not isinstance(on, bool):
+            shared = path in self._common_folders()
+            if not (shared or path in map(str, (*SYSTEM, *LOGS))) or not isinstance(on, bool):
                 raise PolicyError("no such rule for all chats")
-            self._chats.set_off(chat, path, not on)
+            if shared or path not in map(str, LOGS):
+                self._chats.set_off(chat, path, not on)
+            if path in map(str, LOGS):  # closed as they are: the box is a grant like any other
+                for grant in [f for f in data["files"] if f["path"] == path and not on]:
+                    self._chats.revoke(chat, grant["id"])
+                if on and not shared:
+                    self._p.give(chat, path, "ro", exact=True)
         elif action == "common_folder":
             if params.get("keep") is True or text("mode") == "none":  # changes the rule itself, not what this chat made of it
                 self._p.set_common_folder(text("path"), text("mode"))

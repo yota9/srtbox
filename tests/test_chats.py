@@ -310,6 +310,36 @@ class Questions(Case):
         one.write_text("ONE\n"); one.chmod(0o640); two.write_text("TWO\n"); self.sh("true"); self.rights(one, "ro"); return folder, one, two
     def rights(self, path, mode): return mgr._plugin_rpc_methods["plugin.srtbox.policy.change"]({"action": "attach", "path": str(path), "mode": mode}, session_id=self.sid)
     def modes(self): return [(f["path"], f["mode"]) for f in provider.chats.get(self.sid)["files"]]
+    # --- what a chat may learn about this Mac ---
+    USB, KEYS = "ioreg -d 1 2>/dev/null | grep -c 'o Root '", "security dump-keychain /Library/Keychains/System.keychain | grep -c ^keychain"
+    def mac(self, kind): return provider.chats.mac(self.sid, kind)
+    def test_the_mac_is_asked_about_once(self):
+        self.reply = {"choice": "chat"}; r = self.sh(self.USB); self.assertIn("run it again", r); self.assertEqual([(q["kind"], q["target"]) for q in self.seen], [("mac", "usb")]); self.assertIn("ioreg", self.seen[0]["detail"])
+        r = self.sh(self.USB); self.assertNotIn("srtbox]", r); self.assertIn('"1', r.replace("\\n", "")); self.assertEqual((len(self.seen), self.mac("usb"), self.mac("programs")), (1, "on", "approve"))
+        self.reply = {"choice": "deny"}; r = self.sh(self.KEYS); self.assertIn("the user refused it", r); self.assertIn("system keychain", r); self.assertEqual((len(self.seen), self.mac("keychain")), (2, "off")); self.assertNotIn("srtbox]", self.sh(self.KEYS), "not told again at once"); self.assertEqual(len(self.seen), 2)
+    def test_no_answer_about_the_mac_is_not_asked_again(self):
+        self.reply = None; self.assertIn("has not allowed it yet", self.sh(self.USB)); n = len(self.seen); self.assertGreater(n, 0); self.sh(self.USB); self.assertEqual((len(self.seen), self.mac("usb")), (n, "approve"))
+        self.box("mac usb approve"); self.reply = {"choice": "chat"}; self.sh(self.USB); self.assertEqual((len(self.seen), self.mac("usb")), (n + 1, "on"), "Ask chosen anew asks once more"); self.assertEqual(provider.chats.mac("local-other" + self.sid, "usb"), "approve")
+        self.box("mac usb off"); self.assertEqual(self.mac("usb"), "off"); self.sh(self.USB); self.assertEqual(len(self.seen), n + 1); self.assertIn("usb off", self.box("status")); self.assertIn("/sandbox mac", self.box("mac nonsense on"))
+    def test_programs_of_macos_that_only_pass_by(self):
+        self.reply = {"choice": "deny"}; r = self.sh("system_profiler SPDisplaysDataType >/dev/null; open /Applications; sleep 1"); self.assertEqual([q["target"] for q in self.seen if q["target"] in ("notifications", "programs")], [], r); self.assertNotIn("distributed notifications", r)
+        note = lambda name: provider.find_env(self.sid)._note_refusal(f"{name}(1) deny(1) mach-lookup com.apple.distributed_notifications@Uv3", "c1"); n = len(self.seen); note("system_profiler"); note("player"); end = time.time() + 5
+        while len(self.seen) == n and time.time() < end: time.sleep(0.05)
+        self.assertEqual([q["target"] for q in self.seen[n:]], ["notifications"], "another program asks")
+    def test_refusals_macos_does_not_log(self):
+        self.reply = {"choice": "deny"}; r = self.sh("ioreg -p IOUSB 2>/dev/null | wc -l; notifyutil -p srtbox.probe.none; echo ioreg notifyutil"); self.assertEqual(sorted(q["target"] for q in self.seen), ["notifications", "usb"], r); self.assertIn("no device has a name", r)
+        self.sh("ioreg -p IOUSB; notifyutil -p srtbox.probe.none"); self.assertEqual(len(self.seen), 2)
+    def test_a_background_command_reaches_for_the_mac(self):
+        self.reply = {"choice": "chat"}; r = str(self.run_(("terminal", {"command": self.USB + "; sleep 1", "background": True}), ("terminal", {"command": "sleep 3"}), ("terminal", {"command": "true"})))
+        self.assertEqual((r.count("run it again"), len(self.seen), self.mac("usb")), (1, 1, "on"), r)
+    def test_logs_are_folders_like_others(self):
+        look = lambda: self.sh("head -c 9 /var/log/install.log >/dev/null && echo sys-$((1+1)); ls /Library/Logs >/dev/null && echo lib-$((1+1))"); rpc = mgr._plugin_rpc_methods; rows = lambda s: {f["path"]: f["on"] for f in s["common"]["system"]}
+        tick = lambda path, on: rows(rpc["plugin.srtbox.policy.change"]({"action": "common_here", "path": path, "on": on}, session_id=self.sid)); logs = "/private/var/log"; self.reply = {"choice": "deny"}
+        r = look(); self.assertNotIn("sys-2", r); self.assertNotIn("lib-2", r); self.assertEqual((self.seen[0]["kind"], self.seen[0]["target"], [o["path"] for o in self.seen[0]["options"]]), ("files", f"{logs}/install.log", [f"{logs}/install.log", logs]))
+        s = rows(rpc["plugin.srtbox.policy.get"]({}, session_id=self.sid)); self.assertEqual((s["/Library/Logs"], s[logs], s["/Applications"]), (False, False, True))
+        self.assertTrue(tick(logs, True)[logs]); r = look(); self.assertIn("sys-2", r); self.assertNotIn("lib-2", r); self.assertFalse(tick(logs, False)[logs]); self.assertEqual(self.own()["files"], []); self.assertNotIn("sys-2", look())
+        provider.asker.forget(self.sid); self.reply = {"choice": "chat", "path": "/Library/Logs", "mode": "ro"}; self.assertIn("run it again", self.sh("ls /Library/Logs")); self.assertNotIn("srtbox]", self.sh("ls /Library/Logs")); self.assertTrue(rows(rpc["plugin.srtbox.policy.get"]({}, session_id=self.sid))["/Library/Logs"])
+        n = len(self.seen); self.sh("echo x >> /Library/Logs/srtbox-probe"); self.assertEqual(len(self.seen), n, "writing there is never offered")
     def test_a_file_open_for_reading_asks_before_writing(self):
         write = lambda text: self.run_(("write_file", {"path": str(one), "content": text}))[0]
         _, one, _ = self.alone(); self.assertIn("ONE", self.run_(("read_file", {"path": str(one)}))[0]); self.assertEqual(self.seen, [], "reading asks nothing")
@@ -1076,7 +1106,7 @@ class BeginningAndEnd(PanelRpc):
         self.box("wait on"); self.assertTrue(self.rpc("get")["patient"]); self.assertFalse(self.rpc("change", action="reset")["patient"])
     def test_reset_of_a_started_chat(self):
         self.box("net off"); self.box("terminal approve"); self.box(f"attach '{EXTRA}' ro"); self.box("net allow example.com"); self.rpc("change", action="project_mode", mode="ro"); self.rpc("change", action="common_here", path="/Applications", on=False); provider.chats.taint(self.sid, "web_extract"); self.box("serve 45678")
-        s = self.rpc("change", action="reset"); self.assertEqual((s["net"]["mode"], s["net"]["allow"], s["files"], s["terminal"], s["project_mode"], s["serve"]), ("manual", [], [], {"value": "on", "own": False}, "rw", [])); self.assertTrue(all(f["on"] for f in s["common"]["system"])); self.assertTrue(s["taint"])
+        self.rpc("change", action="common_here", path="/Library/Logs", on=True); self.box("mac usb on"); s = self.rpc("change", action="reset"); self.assertEqual((s["net"]["mode"], s["net"]["allow"], s["files"], s["terminal"], s["project_mode"], s["serve"]), ("manual", [], [], {"value": "on", "own": False}, "rw", [])); self.assertEqual([f["path"] for f in s["common"]["system"] if not f["on"]], ["/Library/Logs", "/private/var/log"]); self.assertEqual(provider.chats.mac(self.sid, "usb"), "approve"); self.assertTrue(s["taint"])
     def test_new_chat_right_after_sending(self):
         self.draft(action="net_mode", value="off"); self.draft(action="arm"); self.key = "__new__:2"; self.draft(action="terminal", value="off"); self.opened(self.sid); s = self.rpc("get"); self.assertEqual((s["net"]["mode"], s["terminal"]["value"]), ("off", "on")); self.assertEqual(self.draft("get")["terminal"]["value"], "off")
     def test_instructions_for_a_chat_not_started_yet(self):

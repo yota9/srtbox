@@ -9,7 +9,7 @@ from typing import Any, Callable
 from . import audit
 from .chats import SWITCH, Chats, cause, usable
 from .lang import T
-from .policy import Policy, PolicyError, clean_host
+from .policy import MAC, Policy, PolicyError, clean_host
 
 NET_ALIASES = {"off": "off", "all": "all", "black": "blacklist", "blacklist": "blacklist", "white": "whitelist",
                "whitelist": "whitelist", "manual": "manual"}
@@ -19,6 +19,7 @@ HELP_RU = """Команды /sandbox:
   host on|approve|off|default — браузер, предпросмотр страниц, computer_use: они работают вне песочницы
   mcp <сервер> on|approve|off|default — MCP-сервер в этом чате
   search on|approve|off|default — поиск в интернете; approve — с вопросом перед каждым поиском; при выключенной сети закрыт, меняется вместе с режимом сети
+  mac <вид> on|approve|off|default — сведения об этом Mac: programs, usb, notifications, keychain; approve — вопрос один раз на чат
   wait on|off — вопросы песочницы ждут ответа без ограничения или закрываются отказом через срок из настроек
   net off|all|black|white|manual|default — режим сети
   net allow|deny|rm <сайт> — списки сайтов; localhost:8080 — подключаться к порту на этом компьютере
@@ -35,6 +36,7 @@ HELP_EN = """/sandbox commands:
   host on|approve|off|default — browser, page previews, computer_use: they run outside the sandbox
   mcp <server> on|approve|off|default — an MCP server in this chat
   search on|approve|off|default — web search; approve: asks before each search; closed when the network is off, follows the network mode
+  mac <kind> on|approve|off|default — information about this Mac: programs, usb, notifications, keychain; approve: asks once in a chat
   wait on|off — the sandbox's questions wait for an answer as long as it takes, or close as a refusal after the time in the settings
   net off|all|black|white|manual|default — network mode
   net allow|deny|rm <site> — site lists; localhost:8080 lets the chat connect to a port on this computer
@@ -99,6 +101,7 @@ class SandboxCommand:
         lines.append(f"{T('Вне песочницы (браузер, предпросмотр, computer_use)', 'Outside the sandbox (browser, previews, computer_use)')}: {_sw(self._chats.host(chat))}")
         lines += [f"{T('MCP-сервер', 'MCP server')} {s.name}: {self._mcp(chat, s)}" for s, _ in self._servers.all(chat)]
         lines.append(f"{T('Поиск в интернете', 'Web search')}: {_sw(self._chats.search(chat, policy.net['mode']))}")
+        lines.append(self._mac_line(chat))
         lines.append(self._wait_line(chat))
         if data["taint"]:
             what = T("команды терминала идут без вопросов, остальное требует подтверждения", "terminal commands run without asking, the rest needs confirmation") if self._chats.quiet(chat) else T("команды требуют подтверждения", "commands need confirmation")
@@ -165,6 +168,16 @@ class SandboxCommand:
             return f"{T('Нужно', 'Usage')}: /sandbox search on|approve|off|default"
         self._chats.set_switch(chat, "search", value)
         return f"{T('Поиск в интернете', 'Web search')}: {_sw(self._chats.search(chat, self._chats.effective(chat, self._base()).net['mode']))}"
+
+    def do_mac(self, chat: str, rest: list[str]) -> str:
+        kind, value = (rest[0].lower(), rest[1].lower()) if len(rest) == 2 else ("", "")
+        if kind not in MAC or value not in (*SWITCH, "default"):
+            return f"{T('Нужно', 'Usage')}: /sandbox mac {'|'.join(MAC)} on|approve|off|default"
+        self._chats.set_mac(chat, kind, value)
+        return self._mac_line(chat)
+
+    def _mac_line(self, chat: str) -> str:
+        return f"{T('Сведения о Mac', 'Information about this Mac')}: " + ", ".join(f"{k} {self._chats.mac(chat, k)}" for k in MAC)
 
     def do_quiet(self, chat: str, rest: list[str]) -> str:
         mcp = len(rest) == 2 and rest[0].lower() == "mcp"

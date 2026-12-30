@@ -14,7 +14,7 @@ from typing import Any, Callable
 from . import audit
 from .catalog import listed, tool_lists, unknown
 from .lang import T
-from .policy import NET_MODES, SYSTEM, Policy, PolicyError, common_net_mode, check_host, check_path, check_writable, clean_host, check_trusted, real, site_matches
+from .policy import MAC, NET_MODES, SYSTEM, Policy, PolicyError, common_mac, common_net_mode, check_host, check_path, check_writable, clean_host, check_trusted, real, site_matches
 
 logger = logging.getLogger(__name__)
 _GUARD_NAME = re.compile(r"(?!.*(?:^|/)\.\.?(?:/|$))[\w.-]+(?:/[\w.-]+)*", re.ASCII)  # as broker/src/fspolicy.mjs
@@ -22,6 +22,8 @@ SWITCH = ("on", "approve", "off")
 EMPTY = {"terminal": None, "host": None, "search": None, "net_mode": None, "allow": [], "deny": [], "files": [], "off": [], "project": None, "until": {}, "taint": None, "taint_seq": 0, "host_seq": 0, "search_seq": 0, "next_id": 1,
          "mcp": {}, "mcp_seq": 0, "mcp_base": 0, "trusted_sites": [],
          "sites_off": [],  # "allow:host", "deny:host", "trusted:host": a site on that list of all chats, ignored in this one
+         "mac": {},  # kind of policy.MAC → on, approve or off, where it differs from all chats; an answer to the question is written here
+         "mac_asked": [],  # asked about, and nobody answered: not asked again
          "serve": [], "serve_until": {},  # ports where the chat may run a server; apart from "allow", which only lets it connect
          "search_in": None,  # the network mode "search" was chosen under; None once the mode was changed here since, except for "off"
          "quiet": None,  # True: commands are not asked about after web content; the mark, and what else it does, stays. None: as in the settings
@@ -194,7 +196,7 @@ class Chats:
     # --- a chat's beginning and end ---
     def draft_is_set(self) -> bool:
         data = self.get(DRAFT)
-        return any(data[k] for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "sites_off", "project", "mcp", "trusted_sites",
+        return any(data[k] for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "mac", "sites_off", "project", "mcp", "trusted_sites",
                                      "patient", "instructions")) or any(data[k] is not None for k in ("quiet", "quiet_mcp"))
 
     def open_draft(self, key: str) -> None:
@@ -213,7 +215,7 @@ class Chats:
     def reset(self, chat: str) -> None:
         """Back to what all chats have. That the chat has read web content is a fact and not a setting, so it stays."""
         def change(d: dict) -> None:
-            d.update({k: copy.deepcopy(EMPTY[k]) for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "sites_off", "project", "until", "mcp", "trusted_sites", "serve", "serve_until", "patient", "quiet", "quiet_mcp", "search_in")})
+            d.update({k: copy.deepcopy(EMPTY[k]) for k in ("terminal", "host", "search", "net_mode", "allow", "deny", "files", "off", "mac", "mac_asked", "sites_off", "project", "until", "mcp", "trusted_sites", "serve", "serve_until", "patient", "quiet", "quiet_mcp", "search_in")})
             d["host_seq"] += 1
             d["search_seq"] += 1
             d["mcp_seq"] += 1
@@ -288,6 +290,22 @@ class Chats:
         if net_mode == "off" or net_mode == "whitelist" and self.get(chat)["search_in"] != "whitelist":
             return "off"
         return self._or_common(self.own_search(chat, net_mode), "search", "on")
+
+    def mac_common(self, kind: str) -> str:
+        return common_mac(self._get_config, kind)
+
+    def mac(self, chat: str, kind: str) -> str:
+        return self.get(chat)["mac"].get(kind) or ("off" if self.strict(chat) else self.mac_common(kind))
+
+    def set_mac(self, chat: str, kind: str, value: str) -> None:
+        """value: on, approve, off, or default for what all chats have. "approve" asks once more."""
+        if kind not in MAC or value not in (*SWITCH, "default"):
+            raise PolicyError(f"one of {', '.join(MAC)} can be {', '.join(SWITCH)} or default")
+        self.update(chat, lambda d: d.update(mac={k: v for k, v in d["mac"].items() if k != kind} | ({} if value == "default" else {kind: value}),
+                                             mac_asked=[k for k in d["mac_asked"] if k != kind]))
+
+    def mac_unanswered(self, chat: str, kind: str) -> None:
+        self.update(chat, lambda d: d.__setitem__("mac_asked", sorted({*d["mac_asked"], kind})))
 
     def own_search(self, chat: str, net_mode: str) -> str | None:
         """The chat's own choice, as far as it holds in this network mode. The mode may have changed for all chats since the
@@ -605,7 +623,8 @@ class Chats:
         shared = {k: [h for h in base.net[k] if f"{k}:{h}" not in data["sites_off"]] for k in ("allow", "deny")}
         net = {"mode": mode, **{k: list(dict.fromkeys([*shared[k], *data[k]])) for k in ("allow", "deny")}}
         return replace(base, read=tuple(dict.fromkeys(read)), write=tuple(dict.fromkeys(write)), net=net, own=frozenset(map(Path, own)),
-                       project_ro=data["project"] == "ro", hidden=(*base.hidden, *(p for p in SYSTEM if str(p) in off)),
+                       project_ro=data["project"] == "ro", mac=frozenset(k for k in MAC if self.mac(chat, k) == "on"),
+                       hidden=(*base.hidden, *(p for p in SYSTEM if str(p) in off)),
                        guard=self.guarded_names() if data["taint"] else (), serve=tuple(data["serve"]))
 
 

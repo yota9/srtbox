@@ -63,7 +63,12 @@ _TEMP = _temp_folder()
 _USER_DIR = _TEMP.parent if _TEMP else None
 # Other people's homes, external disks and other programs' temporary files and caches stay hidden unless granted. The broker
 # hides our own home itself.
-HIDDEN = (Path("/Users"), Path("/Volumes"), Path("/private/tmp"), *([_USER_DIR] if _USER_DIR else []))
+# What a chat may learn about this Mac, each kind on its own: on, approve (asks once) or off. The broker closes them (MAC in
+# broker.mjs).
+MAC = ("programs", "usb", "notifications", "keychain")
+# Logs and crash reports tell what was done on this Mac: hidden like the folders below, open by a grant like them.
+LOGS = (Path("/Library/Logs"), Path("/private/var/log"))
+HIDDEN = (Path("/Users"), Path("/Volumes"), Path("/private/tmp"), *([_USER_DIR] if _USER_DIR else []), *LOGS)
 # The compilers' index of installed SDKs lives among those temporary files; without it every compiler call is slow.
 _ALWAYS_READ = tuple([_TEMP / "xcrun_db"] if _TEMP else [])
 # What a command sees without any grant, so that installed tools work. A chat may hide the first kind; without the second
@@ -173,6 +178,7 @@ class Policy:
     project_ro: bool = False
     guard: tuple[str, ...] = ()  # names closed for writing in every writable folder, while the chat is marked
     serve: tuple[int, ...] = ()  # ports of this computer where the chat may run a server
+    mac: frozenset[str] = frozenset()  # the kinds of MAC open to its commands
 
     def _rules(self, workspace: Path | None) -> tuple[list[Path], list[Path], list[Path]]:
         """(readable, writable, those of the readable that stay read-only inside a writable one)"""
@@ -251,6 +257,13 @@ def common_net_mode(get_config: Callable[..., Any]) -> str:
     return mode
 
 
+def common_mac(get_config: Callable[..., Any], kind: str) -> str:
+    """on, approve or off in all chats, for a kind of MAC."""
+    value = get_config(f"mac_{kind}", None)
+    value = "on" if value is True else "off" if value is False else "approve" if value is None else value  # YAML reads bare on/off as booleans
+    return value if value in ("on", "approve", "off") else "off"
+
+
 def load_policy(get_config: Callable[..., Any], hermes_home: Path) -> Policy:
     home = real(Path.home())
     # A profile's home may lie inside ~/.hermes or outside the home folder altogether: hide both.
@@ -264,6 +277,8 @@ def load_policy(get_config: Callable[..., Any], hermes_home: Path) -> Policy:
             raise PolicyError(f"{key} must be a list of strings")
         return [v.strip() for v in value]
 
+    mac = frozenset(k for k in MAC if common_mac(get_config, k) == "on")
+
     def paths(key: str) -> tuple[Path, ...]:
         return tuple(dict.fromkeys(check_path(key, raw, hidden) for raw in strings(key)))
 
@@ -276,7 +291,7 @@ def load_policy(get_config: Callable[..., Any], hermes_home: Path) -> Policy:
                 except PolicyError as exc:
                     raise PolicyError(f"{key}: {exc}") from None
     return Policy(paths("read_paths"), paths("write_paths"), net,
-                  hidden, _plugin_code(hermes))
+                  hidden, _plugin_code(hermes), mac=mac)
 
 
 class ChatStore:

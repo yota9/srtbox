@@ -76,6 +76,21 @@ _PORT_BIND = re.compile(r"network-bind local:\*:(\d+)\s*$")
 _LOOKS_REFUSED = re.compile(r"not permitted|denied|refused|connect", re.I)
 _LOCAL_NAME = re.compile(r"localhost|127\.0\.0\.1|\[?::1")
 _FILE_DENY = re.compile(r"deny(?:\(\d+\))? (file-(?:read|write)\S*) (/.*)$")
+# What the broker closes about this Mac (MAC in broker.mjs). A program gets an empty answer there, not an error.
+_MAC_DENY = re.compile(r"mach-lookup com\.apple\.(?:(?P<notifications>distributed_notifications@)|(?P<keychain>SecurityServer|securityd\.xpc)|(?P<programs>coreservices\.launchservicesd))"
+                       r"|(?P<processes>sysctl-read kern\.proc\.)|(?P<usb>iokit-get-properties iokit-class:)")
+_MAC_CLOSED = {"notifications": "distributed notifications between programs: none are sent or received",
+               "keychain": "the system keychain: it looks empty, and signing with a certificate fails",
+               "usb": "USB devices: their details look absent, and no device has a name in `ioreg`",
+               "programs": "the list of running programs: it looks empty"}
+# Programs of macOS that reach for these whenever they start and work the same without them: no question, no note. The line of
+# a refusal begins with the program's name; one that borrows such a name is refused in silence.
+_MAC_PASSING = {"system_profiler": {"notifications"}, "open": {"notifications", "programs"}}
+# What macOS refuses without a line in the log: known by the program itself, or by what it printed.
+_MAC_UNLOGGED = {"usb": (re.compile(r"(?:^|[;&|(`\n])\s*(?:/usr/sbin/)?ioreg\b"), re.compile(r"<name error>|can't obtain name")),
+                 "notifications": (re.compile(r"(?:^|[;&|(`\n])\s*(?:/usr/bin/)?notifyutil\b"), None)}
+_MAC_TOOLS = re.compile(r"\b(?:ioreg|system_profiler|security|lsappinfo)\b")  # they end at once, before the log tells of the refusal
+_MAC_REPEAT = 600  # seconds before a chat is told the same again
 _KILL = re.compile(r"^kill -- -(\d+) 2>/dev/null \|\| kill \1 2>/dev/null$")
 
 
@@ -181,6 +196,10 @@ class SrtboxEnvironment(BaseEnvironment):
         self._local = threading.local()
         self._background_cmds: dict[str, None] = {}  # command ids of background jobs, the newest few hundred
         self._bind_handled: dict[int, float] = {}
+        self._mac_lock = threading.Lock()
+        self._mac_told: dict[str, float] = {}
+        self._mac_seen: set[tuple[str, str]] = set()
+        self._mac_waiting: dict[str, list[threading.Thread]] = {}
         self._watching = False
         self._serving = False
         self._udp_servers: set[tuple[int, int]] = set()  # (pid, port) seen on a UDP port while it was open for a server
@@ -225,6 +244,48 @@ class SrtboxEnvironment(BaseEnvironment):
             if time.monotonic() - self._bind_handled.get(port, 0) > 30:
                 self._bind_handled[port] = time.monotonic()
                 threading.Thread(target=self._background_bind, args=(port,), name="srtbox-bind", daemon=True).start()
+        elif (m := _MAC_DENY.search(line)) is not None:
+            kind = "programs" if m.lastgroup == "processes" else m.lastgroup
+            if kind not in _MAC_PASSING.get(line.split("(")[0], ()):
+                self._mac_reached(kind, cmd_id)
+
+    def _mac_reached(self, kind: str, cmd_id: str, command: str = "") -> None:
+        with self._mac_lock:  # the log and the end of the command may tell of the same
+            if (cmd_id, kind) in self._mac_seen:
+                return
+            if len(self._mac_seen) > 1000:
+                self._mac_seen.clear()
+            self._mac_seen.add((cmd_id, kind))
+            waiting = threading.Thread(target=self._mac_refused, args=(kind, cmd_id, command), name="srtbox-mac", daemon=True)
+            waiting.start()
+            if cmd_id not in self._background_cmds:
+                self._mac_waiting.setdefault(cmd_id, []).append(waiting)  # its answer waits for the user's
+
+    def _mac_unlogged(self, policy: Policy, command: str, output: str) -> None:
+        for kind, (program, printed) in _MAC_UNLOGGED.items():
+            if kind not in policy.mac and (program.search(command) or (printed is not None and printed.search(output))):
+                self._mac_reached(kind, getattr(self._local, "cmd_id", ""), command)
+
+    def _mac_refused(self, kind: str, cmd_id: str, command: str = "") -> None:
+        """The program does not learn that it was refused: ask the user, and tell the agent, with this answer or the next one."""
+        try:
+            command = command or next((j["command"] for j in list(self._jobs.values()) if j["run"] == cmd_id), "")
+            why = self._provider.asker.mac(self._chat, [self._sid, self._chat], kind, command.strip()[:300])
+            what, by = _MAC_CLOSED[kind], f"`{command.strip().splitlines()[0][:80]}`" if command.strip() else "a command"
+            if why is True:
+                self._mac_told.pop(kind, None)
+                self._provider.tell(self._chat, f"[srtbox] The user has now opened {what.split(':')[0]}. {by} started before that and got nothing: run it again if it needs this.")
+            elif time.monotonic() - self._mac_told.get(kind, -_MAC_REPEAT) >= _MAC_REPEAT:
+                self._mac_told[kind] = time.monotonic()
+                self._provider.tell(self._chat, f"[srtbox] closed in the sandbox, mostly without an error to the program: {what}; {why}. Tried by {by}, maybe only in passing. "
+                                                f"If the task needs it, the user can open it to this chat with /sandbox mac {kind} on.")
+        except Exception:
+            logger.exception("srtbox: could not handle a refusal (%s)", kind)
+
+    def _await_mac(self, cmd_id: str) -> None:
+        while (waiting := self._mac_waiting.pop(cmd_id, None)):
+            for thread in waiting:
+                thread.join()
 
     def _background_bind(self, port: int) -> None:
         try:
@@ -283,7 +344,8 @@ class SrtboxEnvironment(BaseEnvironment):
         # srt sends home-network addresses past its proxy, where the sandbox stops them even when they are allowed.
         script = f"export TMPDIR={tmp} TMP={tmp} TEMP={tmp} NO_PROXY={_DIRECT} no_proxy={_DIRECT} SRTBOX_MARK={self._mark}\n{script}"
         wrapped = broker.call("wrap", cmd_id=cmd_id, command=script, fs=policy.fs(self.workspace, self.scratch) | {"repos": self._provider.repos.of(policy._rules(self.workspace)[1])},
-                              local_ports=usable_ports(policy.ports()), listen_ports=self._provider.listenable(policy.servers()))["wrapped"]
+                              local_ports=usable_ports(policy.ports()), listen_ports=self._provider.listenable(policy.servers()),
+                              mac_open=sorted(policy.mac))["wrapped"]
         proc = subprocess.Popen(
             [BASH, "-c", wrapped], env=child_env(policy, self.workspace, self.scratch), cwd=str(self.scratch), text=True,
             encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -379,6 +441,8 @@ class SrtboxEnvironment(BaseEnvironment):
             return {"output": f"[srtbox] the command was not run: {exc}", "returncode": 126}
         if kwargs.get("bounded_capture"):  # only the terminal tool; file tools parse their output
             self._explain(result, command)
+            self._mac_unlogged(policy, self._local.label[1], str(result.get("output", "")))
+            self._await_mac(getattr(self._local, "cmd_id", ""))
             self._note_outputs(policy, started)
             if policy.servers():
                 self._watch_servers()
@@ -386,6 +450,8 @@ class SrtboxEnvironment(BaseEnvironment):
             if stopped:
                 result["output"] = "\n".join([str(result.get("output", "")).rstrip(), *dict.fromkeys(stopped)])
         kind, text = getattr(self._local, "label", ("service", ""))
+        if kind == "background":
+            self._mac_unlogged(policy, text, "")
         if kind in ("command", "background") and text.strip():
             run = getattr(self._local, "cmd_id", "")
             more = {"run": run, **({"folder": self.scratch.name, "log": self._local.log} if self._local.log else {})}
@@ -426,9 +492,9 @@ class SrtboxEnvironment(BaseEnvironment):
 
         def matters(line: str) -> bool:
             # Programs are refused things in passing (curl: the user's preferences), often before the line we are after.
-            return bool(_NET_DENY.search(line) or (local and _PORT_DENY.search(line)) or (failed and _PORT_BIND.search(line))
+            return bool(_NET_DENY.search(line) or _MAC_DENY.search(line) or (local and _PORT_DENY.search(line)) or (failed and _PORT_BIND.search(line))
                         or ((m := _FILE_DENY.search(line)) and os.path.basename(m[2]) in output))
-        for line in broker.violations(cmd_id, 2 if likely else 0.3 if failed else 0, matters):
+        for line in broker.violations(cmd_id, 2 if likely else 0.3 if failed or _MAC_TOOLS.search(command) else 0, matters):
             if (m := _NET_DENY.search(line)) is not None:
                 notes.append(f"network access to {m[1]}: {m[2]}")
             elif failed and (m := _PORT_DENY.search(line)) is not None and local:
@@ -648,7 +714,7 @@ class SrtboxEnvironment(BaseEnvironment):
         if not self._signal(pid, 0):
             self._kernel_fs.pop(pid, None)
             return False
-        now = (policy := self._policy()).fs(self.workspace, self.scratch) | {"ports": policy.ports(), "serve": policy.servers()}
+        now = (policy := self._policy()).fs(self.workspace, self.scratch) | {"ports": policy.ports(), "serve": policy.servers(), "mac": policy.mac}
         if self._kernel_fs.setdefault(pid, now) == now:
             return True
         self._kernel_fs.pop(pid, None)

@@ -268,8 +268,25 @@ Changes apply on top of the settings and only to the current chat. Only the user
   when you send the message. Hermes inserts the contents of attached *files* into the message itself, outside the
   sandbox.
 - **System folders** are visible read-only to every chat: `/Applications`, `/opt/homebrew`, `/usr/local` (a chat can
-  turn these off) and macOS itself with its compilers.
+  turn these off) and macOS itself with its compilers. Logs and crash reports, `/Library/Logs` and `/private/var/log`,
+  are closed: tick them in the same list, or answer the question when a command reads one.
 - **A chat without a project** works in its own folder, `~/.hermes/plugin-data/srtbox/chats/<chat id>/work`.
+
+### Information about this Mac
+
+What commands can learn about the computer itself. Each kind has its own field in the plugin settings: `on`, `approve` or
+`off`. All start with `approve`: the question comes when a command reaches for it, once in a chat, and your answer becomes
+the chat's choice. A command that was refused has to be run again after you allow it; the agent is told so.
+
+| Kind | What it is |
+|---|---|
+| Running programs | The list of programs. Starting or quitting them stays impossible |
+| USB devices | Names, makers and numbers of connected devices. While it is closed, `ioreg` shows no names of any devices |
+| Distributed notifications (IPC) | Messages that macOS programs broadcast to each other. Receiving and sending them |
+| System keychain | Names of known Wi-Fi networks, certificates. Your personal keychain lies in the home folder and stays closed |
+
+A chat's answer wins over the settings. To change it: `/sandbox mac <kind> on|approve|off|default`, or *Reset settings* in
+the pane.
 
 ### Subagents and branches
 
@@ -300,6 +317,7 @@ next command.
 | `built_in_*` | — | Read-only: what the plugin does with each of Hermes' tools, listed under the field. One place in the code, [srtbox/catalog.py](srtbox/catalog.py) |
 | `safe_mcp` | empty | Trusted MCP servers: their answers do not mark a chat. Written by the pane, like `mcp_modes` |
 | `mcp_modes` | empty | MCP server modes for all chats. Written by the pane; do not edit by hand, it stores a fingerprint of each server's settings |
+| `mac_programs`, `mac_usb`, `mac_notifications`, `mac_keychain` | `approve` | What commands may learn about this Mac: `on`, `approve` (ask once in a chat), `off`. See [below](#information-about-this-mac) |
 | `language` | `auto` | Language of the pane, dialogs and `/sandbox`: `auto` (follows Hermes), `en`, `ru` |
 | `quiet_after_web` | `false` | `true` ticks *Do not ask about commands after the web* and *Do not ask about MCP after the web* in every chat where you did not set them yourself. This weakens the protection: hidden instructions from a page could then run commands and call MCP servers without a question. Background tasks and automated chats keep asking |
 | `ask_seconds` | `60` | How long a sandbox question waits for an answer before it closes as a refusal, 10 to 590 seconds |
@@ -516,6 +534,14 @@ untrusted and limit the damage it can do, rather than rely on the model:
   in the home folder and warns below the folder; folders over 500,000 files or 10 seconds of checking are skipped,
   and the pane says so.
 - `osascript` without calls to other programs works: it is an ordinary interpreter.
+- A program that asks macOS for something closed among the [information about this Mac](#information-about-this-mac)
+  mostly gets an empty answer rather than an error. The question or the note to the agent comes from the system log,
+  so after a very short command it may arrive with the next tool call. macOS does not log every refusal: a program of
+  its own that reads the device tree or sends Darwin notifications gets no question; `ioreg` and `notifyutil` do.
+  Programs with windows reach for the notifications and the list of programs in passing, so a question may come up
+  without need. Always visible: the computer's name and serial number, network addresses, how many USB devices there
+  are, and what some of them show elsewhere: sound devices, network adapters, serial ports. MCP servers started
+  through `srt-mcp` are not covered.
 - The *new chat* detection uses Hermes Desktop's `hermes.desktop.freshDraftKey`, which is not part of the plugin SDK.
   Check it after Hermes updates.
 

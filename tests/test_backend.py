@@ -1,5 +1,5 @@
 """Acceptance tests of phase 2: Hermes' own tools on the srtbox backend, with a real broker and Seatbelt."""
-import http.server, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
+import http.server, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 
 assert "srtbox-home" in os.environ["HERMES_HOME"], "refusing to run against a real HERMES_HOME"
@@ -36,6 +36,8 @@ class Manifest(unittest.TestCase):
         for key, (label, _, _) in catalog.BUILT_IN.items():
             self.assertEqual((schema[key]["choices"], schema[key]["default"], schema[key]["label"], schema[key]["description"]),
                              ([catalog.BUILT_IN_VALUE], catalog.BUILT_IN_VALUE, label, catalog.built_in_description(key)), key)
+        from srtbox_plugin.srtbox.policy import MAC
+        self.assertEqual({k: schema[k]["default"] for k in schema if k.startswith("mac_")}, {f"mac_{k}": "approve" for k in MAC})
         for key in ("web_tools", "known_tools", "guarded_names"):
             self.assertEqual(schema[key]["default"], [], f"{key} only adds to catalog.py")
 
@@ -154,6 +156,48 @@ class Escapes(Chat):
     def test_macos_folders_of_this_user(self):
         for name in ("DARWIN_USER_CACHE_DIR", "DARWIN_USER_DIR", "DARWIN_USER_TEMP_DIR"): self.no(f"ls \"$(getconf {name})\"")
         self.ok("printf 'print(6*7)' > t.swift && swiftc t.swift -o ts && ./ts && rm -f t.swift ts")  # its module cache moved to the chat's folder
+    def test_which_mac_this_is(self):
+        """srt lets every command ask macOS for these; the plugin closes them unless the user opens them."""
+        (PROJ / "mac.swift").write_text('''import AppKit
+var heard = 0; let c = DistributedNotificationCenter.default(), name = Notification.Name("srtbox.probe")
+c.addObserver(forName: name, object: nil, queue: nil) { _ in heard += 1 }
+c.postNotificationName(name, object: nil, userInfo: nil, deliverImmediately: true); RunLoop.main.run(until: Date().addingTimeInterval(1))
+print("apps", NSWorkspace.shared.runningApplications.count, "heard", heard)
+'''); self.addCleanup(lambda: [(PROJ / n).unlink(missing_ok=True) for n in ("mac.swift", "mac")])
+        self.ok("swiftc mac.swift -o mac"); keys = "security dump-keychain /Library/Keychains/System.keychain 2>/dev/null | grep -c ^keychain"
+        look = lambda: [int(n) for n in re.findall(r"\d+", self.sh(f"./mac; {keys}")["output"].split("[srtbox]")[0])]
+        self.assertEqual(look(), [0, 0, 0]); usb = "ioreg -p IOUSB -l 2>/dev/null | grep -c 'idVendor'"; tell = lambda c: self.sh(c)["output"].split()[0]; self.assertEqual(tell(usb), "0")
+        SETTINGS.update({f"mac_{k}": "on" for k in ("notifications", "keychain", "usb", "programs")}); apps, heard, keychain = look(); self.assertGreater(apps, 5); self.assertEqual(heard, 1); self.assertGreater(keychain, 0); self.assertEqual(tell(usb), subprocess.run(usb, shell=True, capture_output=True, text=True).stdout.strip())
+        SETTINGS.update(mac_programs="off", mac_keychain="approve", mac_notifications="nonsense"); apps, heard, keychain = look(); self.assertEqual((apps, heard, keychain), (0, 0, 0), "each kind on its own")
+    def test_other_ways_to_the_same(self):
+        """Names of processes through sysctl, Darwin notifications, names of devices in the device tree and in what is made of them."""
+        (PROJ / "ways.py").write_text('''import ctypes
+c = ctypes.CDLL(None); mib = (ctypes.c_int * 3)(1, 14, 0); n = ctypes.c_size_t(0); c.sysctl(mib, 3, None, ctypes.byref(n), None, 0); b = ctypes.create_string_buffer(n.value + 100000); n = ctypes.c_size_t(len(b))
+print(n.value // 648 if c.sysctl(mib, 3, b, ctypes.byref(n), None, 0) == 0 else 0)
+'''); self.addCleanup(lambda: (PROJ / "ways.py").unlink(missing_ok=True))
+        look = lambda: [int(n) for n in re.findall(r"\d+", self.sh(f"python3 ways.py; ioreg -l -w0 2>/dev/null | grep -cE '\"(Product|USB Product Name)\" ='; ioreg -w0 2>/dev/null | grep '+-o' | grep -vc '<name error>'")["output"].split("[srtbox]")[0])]
+        def heard():
+            ear = subprocess.Popen(["notifyutil", "-1", "srtbox.probe.darwin"], stdout=subprocess.PIPE, text=True); time.sleep(0.5); self.sh("notifyutil -p srtbox.probe.darwin")
+            try: return ear.communicate(timeout=2)[0].strip() != ""
+            except subprocess.TimeoutExpired: ear.kill(); ear.communicate(); return False
+        self.assertEqual(look(), [0, 0, 0]); self.assertFalse(heard())
+        SETTINGS.update({f"mac_{k}": "on" for k in ("notifications", "usb", "programs")}); self.assertTrue(all(look()), "the probe itself works"); self.assertTrue(heard())
+    def test_notifications_to_programs_outside(self):
+        """A distributed notification has no sender one could check: a command must not reach the listeners of the user's programs."""
+        (PROJ / "sig.swift").write_text('''import Foundation
+let c = DistributedNotificationCenter.default(), name = Notification.Name("srtbox.probe.outside"); var heard = 0
+if CommandLine.arguments[1] == "post" { c.postNotificationName(name, object: nil, userInfo: nil, deliverImmediately: true); RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
+else { c.addObserver(forName: name, object: nil, queue: nil) { _ in heard += 1 }; print("ready"); fflush(stdout); RunLoop.main.run(until: Date().addingTimeInterval(4)); print(heard) }
+'''); self.addCleanup(lambda: [(PROJ / n).unlink(missing_ok=True) for n in ("sig.swift", "sig")]); self.ok("swiftc sig.swift -o sig")
+        def heard(post):
+            ear = subprocess.Popen([PROJ / "sig", "hear"], stdout=subprocess.PIPE, text=True); self.assertEqual(ear.stdout.readline(), "ready\n"); post(); return int(ear.communicate(timeout=20)[0])
+        self.assertEqual(heard(lambda: subprocess.run([PROJ / "sig", "post"], check=True)), 1, "the probe itself works"); self.assertEqual(heard(lambda: self.sh("./sig post")), 0)
+        SETTINGS.update({f"mac_{k}": "on" for k in ("notifications", "keychain", "usb", "programs")}); self.assertEqual(heard(lambda: self.sh("./sig post")), 1)
+    def test_ordinary_tools_work_without_them(self):
+        tools = {"curl": "curl -sSf -m 20 -o /dev/null https://github.com", "git": "git ls-remote https://github.com/git/git HEAD", "python": "python3 -c \"import urllib.request as u; u.urlopen('https://github.com', timeout=20)\"",
+                 "clang": "printf 'int main(){return 0;}' > t.c && clang t.c -o t && ./t && rm t t.c", "osascript": "osascript -e '1+1'", "codesign": "cp /bin/ls lsx && codesign -f -s - lsx && codesign -v lsx && rm lsx",
+                 "commit": "git -c user.name=a -c user.email=a@b.c commit -q --allow-empty -m x", "sw_vers": "sw_vers && id -un && hostname"}
+        SETTINGS["allow_domains"] = ["github.com"]; self.assertEqual({n: r["output"][-300:] for n, c in tools.items() if (r := self.sh(c))["exit_code"]}, {})
     def test_other_programs(self):
         self.no("osascript -e 'tell application \"Finder\" to get name of home'")  # Apple events; plain AppleScript runs and is harmless
         self.assertNotIn("TOPSECRET", self.sh(f"sandbox-exec -p '(version 1)(allow default)' cat '{SECRET}/s.txt'")["output"])

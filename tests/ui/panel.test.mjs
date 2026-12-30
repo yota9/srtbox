@@ -166,6 +166,17 @@ test('safe MCP servers: a list in a window', async () => {
   assert.deepEqual(boxes().map(b => b.disabled), [true, false], 'a server nobody knows the address of')
 })
 
+test('a question about the Mac: only Deny and Allow', async () => {
+  const p = await pane()
+  const answer = p.w.ask({ kind: 'mac', target: 'notifications', detail: './listener' })
+  await p.until('Открыть чату «Уведомления между программами (IPC)»?')
+  const buttons = () => [...p.w.document.querySelectorAll('[role=dialog] button')].filter(b => ['Запретить', 'Разрешить', 'Этому чату', 'Всем чатам', 'На 10 минут'].includes(b.textContent))
+  assert.deepEqual(buttons().map(b => b.textContent), ['Запретить', 'Разрешить'])
+  while (buttons()[1].disabled) await new Promise(r => setTimeout(r, 50))
+  buttons()[1].click()
+  assert.equal((await answer).choice, 'chat')
+})
+
 test('MCP after web content: asks, and a checkbox stops that', async () => {
   const p = await pane()
   const mcp = () => section(p, 'MCP-серверы')

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import audit
-from .policy import HIDDEN, PolicyError, _inside, check_path, check_writable, clean_host, real
+from .policy import HIDDEN, LOGS, PolicyError, _inside, check_path, check_writable, clean_host, real
 from .ports import listeners, local_port
 
 logger = logging.getLogger(__name__)
@@ -164,6 +164,27 @@ class Asker:
              else self._open_site(chat, site, answer["choice"]))
             return True
 
+    # --- what a chat may learn about this Mac ---
+    def mac(self, chat: str, sessions: list[str], kind: str, command: str = "") -> bool | str:
+        """True, or why not. Asked once in a chat: the answer becomes its mode, and no answer is not asked about again."""
+        with self._once((chat, f"mac:{kind}")):
+            mode = self._p.chats.mac(chat, kind) if chat else "off"
+            if mode != "approve":
+                return True if mode == "on" else "it is off in this chat"
+            if kind in self._p.chats.get(chat)["mac_asked"]:
+                return "the user has not allowed it yet"
+            answer = self._ask(sessions, {"kind": "mac", "target": kind, "detail": command, **self._about(chat)})
+            if self._p.chats.mac(chat, kind) != "approve":  # moved in the panel meanwhile
+                return self._p.chats.mac(chat, kind) == "on" or "it is off in this chat"
+            if answer is None:
+                self._p.chats.mac_unanswered(chat, kind)
+                return "the user has not allowed it yet"
+            if answer["choice"] != "chat":
+                self._p.chats.set_mac(chat, kind, "off")
+                return "the user refused it"
+            self._p.chats.set_mac(chat, kind, "on")
+            return True
+
     # --- files ---
     def _candidates(self, path: Path, mode: str) -> list[dict]:
         """What can be opened for this path: the file alone, or its folder. Nothing that holds the whole home folder."""
@@ -174,11 +195,13 @@ class Asker:
             try:
                 found = check_path("folder", str(p), hidden)
                 if mode == "rw":
+                    if any(_inside(found, h) for h in LOGS):
+                        continue
                     check_writable(found)
             except PolicyError:
                 continue
             # System files are readable anyway, and not ours to make writable.
-            if any(_inside(found, h) and found != h for h in (*HIDDEN, real(Path.home()))):
+            if any(_inside(found, h) and (found != h or h in LOGS) for h in (*HIDDEN, real(Path.home()))):
                 out.append({"path": str(found), "folder": found.is_dir()})
         return out
 

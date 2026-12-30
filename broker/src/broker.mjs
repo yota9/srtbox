@@ -35,6 +35,40 @@ export function hideOthers(wrapped) {
   return wrapped.replace(rules[0], () => [rules[0], '(deny process-info* (target others))', '(allow process-info* (target same-sandbox))'].join('\n'))
 }
 
+// What srt lets every command learn about this Mac. The user opens each kind apart; the names are those of MAC in policy.py.
+const service = (...names) => ({ names, rules: [`mach-lookup ${names.map(n => `(global-name "${n}")`).join(' ')}`] })
+const props = (...names) => names.map(n => `(iokit-property "${n}")`).join(' ')
+const notifications = service('com.apple.distributed_notifications@Uv3'), programs = service('com.apple.coreservices.launchservicesd')
+const MAC = {
+  // Broadcasts between programs, with no sender one could check. Denying distributed-notification-post alone lets them out.
+  // Darwin notifications are the older broadcasts, a bare name. Most programs reach for them in passing: closed without the tag.
+  notifications: { names: [...notifications.names, 'com.apple.system.notification_center'], rules: notifications.rules, quiet: ['mach-lookup (global-name "com.apple.system.notification_center")'] },
+  keychain: service('com.apple.SecurityServer', 'com.apple.securityd.xpc'),
+  programs: { names: programs.names, rules: [...programs.rules, 'sysctl-read (sysctl-name-prefix "kern.proc.")'] },
+  // The devices, what is made of them (keyboards, keys, mice) and the names in the device tree. Names can only be closed for all
+  // devices at once, and macOS does not log that refusal.
+  usb: {
+    rules: ['iokit-get-properties (iokit-registry-entry-class "IOUSBHostDevice") (iokit-registry-entry-class "IOUSBHostInterface") '
+      + props('Product', 'ProductID', 'VendorID', 'SerialNumber', 'Manufacturer', 'Metadata', 'USB Product Name', 'USB Vendor Name', 'USB Serial Number', 'kUSBProductString', 'kUSBVendorString', 'kUSBSerialNumberString')],
+    quiet: ['syscall-mig (kernel-mig-routine io_registry_entry_get_name io_registry_entry_get_name_in_plane io_registry_entry_get_path io_registry_entry_get_path_ool)'],
+  },
+}
+
+/** Closes all of it but the kinds in *open*. */
+export function hideMac(wrapped, open = []) {
+  if (!Array.isArray(open) || !open.every(k => Object.hasOwn(MAC, k))) throw new Error(`mac_open must be a list of ${Object.keys(MAC).join(', ')}`)
+  const closed = Object.entries(MAC).filter(([kind]) => !open.includes(kind)).map(([, m]) => m)
+  if (!closed.length) return wrapped
+  const rules = ['(allow iokit-get-properties)', '(sysctl-name-prefix "kern.proc.all")', ...Object.values(MAC).flatMap(m => m.names ?? []).map(n => `(global-name "${n}")`)]
+  if (!rules.every(text => wrapped.split(text).length === 2)) throw new Error('this srt release writes its rules for macOS services differently; the command was not run')
+  // After the last of srt's rules about these: Seatbelt reads last-wins.
+  const last = wrapped.indexOf('\n', wrapped.indexOf('(global-name "com.apple.SecurityServer")'))
+  if (last < Math.max(...rules.map(text => wrapped.indexOf(text)))) throw new Error('this srt release orders its rules differently; the command was not run')
+  const tag = wrapped.match(/\(deny default (\(with message "CMD64_[A-Za-z0-9+/=]+_END_\w+_SBX"\))\)/)?.[1] // without it nobody learns of a refusal
+  if (!tag) throw new Error('this srt release tags its rules differently; the command was not run')
+  return [wrapped.slice(0, last), ...closed.flatMap(m => [...m.rules.map(r => `(deny ${r} ${tag})`), ...(m.quiet ?? []).map(r => `(deny ${r})`)])].join('\n') + wrapped.slice(last)
+}
+
 export function openPorts(wrapped, ports, listen = []) {
   ports = portList(ports, 'local_ports'); listen = portList(listen, 'listen_ports')
   if (listen.some(p => p < 1024)) throw new Error('listen_ports must be 1024 or above')
@@ -98,12 +132,13 @@ export async function startBroker({ socketPath, idleMs = 30 * 60_000, askTimeout
   } catch (e) { log(e.message) } // commands are as closed as ever, only not told why
 
   const ops = {
-    async wrap({ cmd_id, command, shell = '/bin/bash', fs, local_ports = [], listen_ports = [] }) {
+    async wrap({ cmd_id, command, shell = '/bin/bash', fs, local_ports = [], listen_ports = [], mac_open = [] }) {
       if (typeof cmd_id !== 'string' || !CMD_ID.test(cmd_id)) throw new Error('cmd_id must match [A-Za-z0-9_.-]{1,64}')
       if (typeof command !== 'string' || !command) throw new Error('command must be a non-empty string')
       if (!SHELLS.includes(shell)) throw new Error(`shell must be one of ${SHELLS.join(', ')}`)
       const wrapped = await srt.wrapWithSandbox(command, shell, { filesystem: buildFs(fs) }, undefined, { commandId: cmd_id, commandText: command })
-      return { wrapped: lockFolders(hideOthers(openPorts(wrapped, local_ports, listen_ports)), fs) }
+      const closed = hideOthers(openPorts(wrapped, local_ports, listen_ports))
+      return { wrapped: lockFolders(hideMac(closed, mac_open), fs) }
     },
     set_net(req) {
       const next = buildNet(req)

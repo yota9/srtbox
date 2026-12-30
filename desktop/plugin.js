@@ -249,6 +249,14 @@ function McpServers({ servers, taint, quiet, change }) {
   })
 }
 
+// What commands may learn about this Mac: the kinds of MAC in policy.py. [name, what it is]
+const MAC = () => ({
+  notifications: [T('Уведомления между программами (IPC)', 'Distributed notifications (IPC)'), T('Сообщения, которые программы macOS рассылают друг другу. Команда сможет и получать их, и отправлять', 'Messages that macOS programs broadcast to each other. A command can both receive and send them')],
+  keychain: [T('Системная связка ключей', 'System keychain'), T('Имена известных сетей Wi-Fi, сертификаты. Вашу личную связку это не открывает', 'Names of known Wi-Fi networks, certificates. This does not open your personal keychain')],
+  usb: [T('USB-устройства', 'USB devices'), T('Названия, производители и номера подключённых устройств', 'Names, makers and numbers of connected devices')],
+  programs: [T('Запущенные программы', 'Running programs'), T('Список программ. Запускать и закрывать их команды не могут', 'The list of programs. Commands cannot start or quit them')]
+})
+
 // After text from the internet the terminal asks, whatever the switch says. The switch shows that, and the reason takes the
 // place of the hint, which keeps three lines whether or not there is a reason: nothing below moves. "On" takes the mark away.
 const INSTRUCTIONS_LIMIT = 8000
@@ -540,7 +548,9 @@ const modeName = mode => (mode === 'rw' ? T('чтение и запись', 'rea
 const SYSTEM_NOTES = () => ({
   '/Applications': T('Установленные программы', 'Installed applications'),
   '/opt/homebrew': T('Программы из Homebrew', 'Homebrew programs'),
-  '/usr/local': T('Программы, установленные вручную', 'Programs installed by hand')
+  '/usr/local': T('Программы, установленные вручную', 'Programs installed by hand'),
+  '/Library/Logs': T('Журналы программ и отчёты о сбоях, по умолчанию закрыты', 'Logs of programs and crash reports, closed by default'),
+  '/private/var/log': T('Системные журналы, по умолчанию закрыты', 'System logs, closed by default')
 })
 
 function Files({ data, change, choose, reveal }) {
@@ -790,6 +800,7 @@ const onQuestion = request => {
 }
 
 const ABOUT = {
+  mac: q => [T(`Открыть чату «${MAC()[q.target][0]}»?`, `Open “${MAC()[q.target][0]}” to the chat?`), `${MAC()[q.target][1]}. ${T('Команда обратилась к этому, возможно, лишь попутно. Вопрос задаётся один раз на чат. Режим для всех чатов — в настройках плагина.', 'A command reached for this, maybe only in passing. This is asked once in a chat. The mode for all chats is in the plugin settings.')}`],
   site: q => [T(`Открыть сайт ${q.target}?`, `Open the site ${q.target}?`), T('Команда агента хочет к нему подключиться. Через открытый сайт можно не только скачивать, но и отправлять данные из проекта.', 'A command of the agent wants to connect to it. An open site can be used not only to download but also to send data out of the project.')],
   page: q => [T(`Открыть сайт ${q.target}?`, `Open the site ${q.target}?`), T('Страницу читает сам Hermes, а не команда в песочнице. Вы разрешаете весь сайт, не только эту страницу, и командам тоже, а через них можно и отправлять данные.', 'Hermes itself reads the page, not a command in the sandbox. You allow the whole site, not just this page, and to commands too, which can also send data out.')],
   device: q => [T(`Открыть устройство ${q.target}?`, `Open the device ${q.target}?`), T('Это адрес вашей домашней сети: роутер, диск, принтер или другой компьютер.', 'This is an address in your home network: a router, a drive, a printer or another computer.')],
@@ -816,7 +827,7 @@ function Question({ question: q, more }) {
   const [title, text] = ABOUT[q.kind](q)
   const button = (label, choice, variant = 'secondary') => jsx(Button, { size: 'sm', variant, disabled: !ready, onClick: () => reply(choice), children: label })
   return jsx(Dialog, { open: true, onOpenChange: open => open || answerQuestion(q.id, { choice: 'none' }), children: jsxs(DialogContent, { children: [
-    jsxs(DialogHeader, { children: [jsx(DialogTitle, { className: 'break-all', children: title }), jsx(DialogDescription, { children: text })] }),
+    jsxs(DialogHeader, { children: [jsx(DialogTitle, { className: q.kind === 'mac' ? '' : 'break-all', children: title }), jsx(DialogDescription, { children: text })] }),
     q.options && div('flex min-w-0 flex-col gap-2',
       ...q.options.map(o => jsxs('label', { className: 'flex cursor-pointer items-start gap-2 text-xs', children: [
         q.options.length > 1 && jsx('input', { type: 'radio', name: `srtbox-ask-${q.id}`, className: 'mt-0.5 accent-(--ui-accent)', checked: path === o.path, onChange: () => setPath(o.path) }),
@@ -826,10 +837,10 @@ function Question({ question: q, more }) {
     div('flex flex-col gap-1',
       q.secret && jsx('div', { className: 'text-xs font-medium', children: CAREFUL() }),
       q.taint && jsx('div', { className: 'text-xs font-medium', children: T('В чате есть чужой текст: просьба может исходить от него, а не от вас.', 'The chat read web pages: the request may come from them, not from you.') }),
-      q.detail && div(`${muted} break-all`, `${T('Адрес', 'Address')}: ${q.detail}`),
+      q.detail && div(`${muted} break-all`, `${q.kind === 'mac' ? T('Команда', 'Command') : T('Адрес', 'Address')}: ${q.detail}`),
       q.project && div(`${muted} break-all`, `${q.elsewhere ? T('Другой чат, проект', 'Another chat, project') : T('Проект чата', 'Chat project')}: ${short(q.project)}`),
       (q.seconds || q.patient || more > 0) && div(muted, `${q.seconds ? T(`Без ответа через ${q.seconds} с будет отказ.`, `Without an answer it is refused in ${q.seconds} s.`) : q.patient ? T('Ждёт вашего ответа.', 'Waits for your answer.') : ''}${more ? T(` Ещё вопросов: ${more}.`, ` More questions: ${more}.`) : ''}`)),
-    jsxs(DialogFooter, { className: 'flex-wrap', children: [button(q.kind === 'attached' ? T('Не открывать', 'Do not open') : T('Запретить', 'Deny'), 'deny', 'default'), button(T('На 10 минут', 'For 10 minutes'), 'temp'), button(T('Этому чату', 'This chat'), 'chat'), q.kind !== 'listen' && button(T('Всем чатам', 'All chats'), 'all')] })
+    jsxs(DialogFooter, { className: 'flex-wrap', children: [button(q.kind === 'attached' ? T('Не открывать', 'Do not open') : T('Запретить', 'Deny'), 'deny', 'default'), q.kind !== 'mac' && button(T('На 10 минут', 'For 10 minutes'), 'temp'), button(q.kind === 'mac' ? T('Разрешить', 'Allow') : T('Этому чату', 'This chat'), 'chat'), !['listen', 'mac'].includes(q.kind) && button(T('Всем чатам', 'All chats'), 'all')] })
   ] }) })
 }
 
